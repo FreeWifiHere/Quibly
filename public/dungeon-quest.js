@@ -49,6 +49,8 @@ const THEMES = [
   { floor: "#244e55", tile: "#32636a", tileAlt: "#2e5a64", wall: "#183b45", edge: "#5e9392", glow: "#76e6d0", accent: "#ffde73" },
 ];
 
+const MOVEMENT_CODES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS"]);
+
 function integer(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
@@ -128,6 +130,7 @@ export class DungeonQuest {
     this.animationFrame = 0;
     this.lastTime = 0;
     this.keys = new Set();
+    this.mouseDown = false;
     this.currentSet = null;
     this.questions = [];
     this.questionCursor = 0;
@@ -159,7 +162,18 @@ export class DungeonQuest {
   bindEvents() {
     this.canvas.addEventListener("keydown", (event) => this.handleKeyDown(event));
     this.canvas.addEventListener("keyup", (event) => this.handleKeyUp(event));
-    this.canvas.addEventListener("click", () => this.canvas.focus());
+    this.canvas.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      this.canvas.focus();
+      this.mouseDown = true;
+      this.attack();
+    });
+    this.canvas.addEventListener("mouseup", (event) => {
+      if (event.button === 0) this.mouseDown = false;
+    });
+    this.canvas.addEventListener("mouseleave", () => { this.mouseDown = false; });
+    this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     this.startButton.addEventListener("click", () => this.startQuest());
     this.tutorialButton.addEventListener("click", () => this.showTutorial());
     this.pauseButton.addEventListener("click", () => this.togglePause());
@@ -178,6 +192,7 @@ export class DungeonQuest {
       if (option) this.answerQuestion(Number(option.dataset.answer), option);
     });
     this.questionContinue.addEventListener("click", () => this.continueQuestion());
+    window.addEventListener("mouseup", () => { this.mouseDown = false; });
     window.addEventListener("blur", () => { if (this.state === "playing") this.togglePause(true); });
   }
 
@@ -276,7 +291,7 @@ export class DungeonQuest {
     }
     const startRoom = this.rooms[0];
     const exitRoom = this.rooms[this.rooms.length - 1];
-    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, facing: "right", rotation: 0, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
     this.exit = { x: exitRoom.cx * TILE, y: exitRoom.cy * TILE, active: true };
     this.chests = this.rooms.slice(1, Math.min(this.rooms.length, 4)).map((room, index) => ({ x: room.cx * TILE, y: room.cy * TILE, opened: false, index }));
     this.shrines = this.rooms.slice(3, 5).map((room, index) => ({ x: room.cx * TILE + 10, y: room.cy * TILE - 10, used: false, index }));
@@ -341,26 +356,44 @@ export class DungeonQuest {
     this.animationFrame = requestAnimationFrame((nextTime) => this.loop(nextTime));
   }
 
+  getMovementVector() {
+    let x = 0;
+    let y = 0;
+    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) x -= 1;
+    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) x += 1;
+    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) y -= 1;
+    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) y += 1;
+    if (!x && !y) return null;
+    const length = Math.hypot(x, y);
+    return { x: x / length, y: y / length };
+  }
+
+  updateMovementIntent() {
+    if (!this.player) return null;
+    const movement = this.getMovementVector();
+    this.player.rotation = 0;
+    if (!movement) return null;
+    if (movement.x > 0) this.player.visualFacing = "right";
+    if (movement.x < 0) this.player.visualFacing = "left";
+    const horizontal = movement.x > 0 ? "right" : movement.x < 0 ? "left" : "";
+    const vertical = movement.y < 0 ? "up" : movement.y > 0 ? "down" : "";
+    this.player.attackDirection = vertical && horizontal ? `${vertical}-${horizontal}` : vertical || horizontal;
+    this.player.attackVector = { x: movement.x, y: movement.y };
+    return movement;
+  }
+
   update(delta) {
     if (!this.player) return;
     this.player.attackCooldown = Math.max(0, this.player.attackCooldown - delta);
     this.player.attackTimer = Math.max(0, this.player.attackTimer - delta);
+    if (this.player.attackTimer > 0) this.player.attackElapsed += delta;
     this.player.invulnerable = Math.max(0, this.player.invulnerable - delta);
     this.player.potionCooldown = Math.max(0, this.player.potionCooldown - delta);
     this.shake = Math.max(0, this.shake - delta * 2.7);
-    let dx = 0; let dy = 0;
-    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) dx -= 1;
-    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) dx += 1;
-    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) dy -= 1;
-    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) dy += 1;
-    if (dx || dy) {
-      const length = Math.hypot(dx, dy); dx /= length; dy /= length;
-      // Dungeon Quest is a fixed-angle 2D game: vertical movement never rotates the hero.
-      // Only horizontal input changes the stored visual facing direction.
-      if (dx > 0) this.player.facing = "right";
-      if (dx < 0) this.player.facing = "left";
-      this.player.rotation = 0;
-      this.moveEntity(this.player, dx * this.player.speed * delta, dy * this.player.speed * delta);
+    if (this.mouseDown) this.attack();
+    const movement = this.updateMovementIntent();
+    if (movement) {
+      this.moveEntity(this.player, movement.x * this.player.speed * delta, movement.y * this.player.speed * delta);
       if (this.tutorialStep === 0) { this.tutorialStep = 1; this.setTip("Good! Press Space to swing your sword at a nearby monster."); }
     }
     this.updateEnemies(delta);
@@ -447,14 +480,30 @@ export class DungeonQuest {
 
   attack() {
     if (this.state !== "playing" || this.player.attackCooldown > 0) return;
-    this.player.attackCooldown = 0.42; this.player.attackTimer = 0.22; this.player.rotation = 0; this.tutorialStep = Math.max(this.tutorialStep, 2); this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger."); this.playSound(180, 0.06); const attackDirection = this.player.facing === "left" ? -1 : 1; this.burst(this.player.x + attackDirection * 34, this.player.y, "#ffe16b", 8);
+    const direction = this.player.attackVector || { x: 1, y: 0 };
+    this.player.attackDirection = this.player.attackDirection || "right";
+    this.player.attackVector = { x: direction.x, y: direction.y };
+    this.player.attackCooldown = 0.42;
+    this.player.attackTimer = 0.28;
+    this.player.attackElapsed = 0;
+    this.player.rotation = 0;
+    this.player.attackHitIds = new Set();
+    this.tutorialStep = Math.max(this.tutorialStep, 2);
+    this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger.");
+    this.playSound(180, 0.06);
+    this.burst(this.player.x + direction.x * 34, this.player.y + direction.y * 34, "#ffe16b", 8);
     for (const enemy of this.enemies) {
-      if (enemy.dead || distance(enemy, this.player) > 93 + enemy.radius) continue;
-      const horizontalDistance = enemy.x - this.player.x;
-      const isOnFacingSide = attackDirection * horizontalDistance > -12;
-      if (!isOnFacingSide || Math.abs(enemy.y - this.player.y) > 72) continue;
+      if (enemy.dead || this.player.attackHitIds.has(enemy.id)) continue;
+      const offsetX = enemy.x - this.player.x;
+      const offsetY = enemy.y - this.player.y;
+      const forward = offsetX * direction.x + offsetY * direction.y;
+      const lateral = Math.abs(offsetX * direction.y - offsetY * direction.x);
+      const reach = 98 + enemy.radius;
+      const lateralReach = 25 + Math.max(0, forward) * 0.48 + enemy.radius * 0.35;
+      if (forward < -10 || forward > reach || lateral > lateralReach) continue;
+      this.player.attackHitIds.add(enemy.id);
       this.damageEnemy(enemy, this.player.damage);
-      this.moveEntity(enemy, attackDirection * 17, 0);
+      this.moveEntity(enemy, direction.x * 17, direction.y * 17);
     }
   }
 
@@ -644,8 +693,10 @@ export class DungeonQuest {
 
   handleKeyDown(event) {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
-    if (this.player && (event.code === "KeyA" || event.code === "ArrowLeft")) this.player.facing = "left";
-    if (this.player && (event.code === "KeyD" || event.code === "ArrowRight")) this.player.facing = "right";
+    if (MOVEMENT_CODES.has(event.code)) {
+      this.keys.add(event.code);
+      this.updateMovementIntent();
+    }
     if (event.code === "Escape") { this.togglePause(); return; }
     if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
     if (event.code === "Space") this.attack();
@@ -655,7 +706,10 @@ export class DungeonQuest {
     this.keys.add(event.code);
   }
 
-  handleKeyUp(event) { this.keys.delete(event.code); }
+  handleKeyUp(event) {
+    this.keys.delete(event.code);
+    if (MOVEMENT_CODES.has(event.code)) this.updateMovementIntent();
+  }
 
   burst(x, y, color, count) { for (let index = 0; index < count; index += 1) { const angle = Math.random() * Math.PI * 2; const speed = 25 + Math.random() * 115; this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, size: 2 + Math.random() * 3, color, life: 0.35 + Math.random() * 0.5 }); } }
 
@@ -695,5 +749,69 @@ export class DungeonQuest {
     const width = enemy.boss ? 78 : 42; ctx.fillStyle = "rgba(12,18,31,0.75)"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width, 5); ctx.fillStyle = enemy.boss ? "#ff967b" : "#73e19a"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width * clamp(enemy.hp / enemy.maxHp, 0, 1), 5); if (enemy.boss) { ctx.fillStyle = "#fff1c2"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(enemy.name, enemy.x, enemy.y - enemy.radius - 24); }
   }
 
-  drawPlayer() { const ctx = this.ctx; const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0; if (blink) return; ctx.save(); ctx.translate(this.player.x, this.player.y); ctx.scale(this.player.facing === "left" ? -1 : 1, 1); ctx.fillStyle = "#4b86ef"; ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#83c9ff"; ctx.beginPath(); ctx.arc(0, -7, 12, Math.PI, 0); ctx.fill(); ctx.fillStyle = "#203a62"; ctx.fillRect(-8, -4, 4, 5); ctx.fillRect(4, -4, 4, 5); ctx.fillStyle = "#ffd45e"; ctx.fillRect(-14, 13, 28, 5); if (this.player.attackTimer > 0) { ctx.strokeStyle = "#ffe16b"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.beginPath(); ctx.arc(30, 0, 42, -0.9, 0.9); ctx.stroke(); } else { ctx.strokeStyle = "#e8f2ff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(33, 0); ctx.stroke(); } ctx.restore(); }
+  drawPlayer() {
+    const ctx = this.ctx;
+    const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0;
+    if (blink) return;
+    ctx.save();
+    ctx.translate(this.player.x, this.player.y);
+
+    // Flip only the hero artwork. The sword is drawn independently so its eight-way
+    // attack direction never gets coupled to the character's left/right flip.
+    ctx.save();
+    ctx.scale(this.player.visualFacing === "left" ? -1 : 1, 1);
+    ctx.fillStyle = "#4b86ef";
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#83c9ff";
+    ctx.beginPath();
+    ctx.arc(0, -7, 12, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = "#203a62";
+    ctx.fillRect(-8, -4, 4, 5);
+    ctx.fillRect(4, -4, 4, 5);
+    ctx.fillStyle = "#ffd45e";
+    ctx.fillRect(-14, 13, 28, 5);
+    ctx.restore();
+
+    this.drawSword();
+    ctx.restore();
+  }
+
+  drawSword() {
+    const ctx = this.ctx;
+    const direction = this.player.attackVector || { x: 1, y: 0 };
+    const angle = Math.atan2(direction.y, direction.x);
+    const attacking = this.player.attackTimer > 0;
+    const progress = attacking ? clamp(this.player.attackElapsed / 0.28, 0, 1) : 1;
+    const swingOffset = attacking ? (progress - 0.5) * 1.45 : 0;
+
+    ctx.save();
+    ctx.rotate(angle + swingOffset);
+    if (attacking) {
+      ctx.globalAlpha = 0.82 * (1 - progress * 0.35);
+      ctx.strokeStyle = "#ffe16b";
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(17, 0, 42, -0.82, 0.82);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = "#e8f2ff";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(35, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#a9bce2";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(7, -5);
+    ctx.lineTo(7, 5);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
