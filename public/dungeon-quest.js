@@ -276,7 +276,7 @@ export class DungeonQuest {
     }
     const startRoom = this.rooms[0];
     const exitRoom = this.rooms[this.rooms.length - 1];
-    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, lastDirection: 0, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, facing: "right", rotation: 0, invulnerable: 0, energy: 0, potionCooldown: 0 };
     this.exit = { x: exitRoom.cx * TILE, y: exitRoom.cy * TILE, active: true };
     this.chests = this.rooms.slice(1, Math.min(this.rooms.length, 4)).map((room, index) => ({ x: room.cx * TILE, y: room.cy * TILE, opened: false, index }));
     this.shrines = this.rooms.slice(3, 5).map((room, index) => ({ x: room.cx * TILE + 10, y: room.cy * TILE - 10, used: false, index }));
@@ -355,7 +355,11 @@ export class DungeonQuest {
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) dy += 1;
     if (dx || dy) {
       const length = Math.hypot(dx, dy); dx /= length; dy /= length;
-      this.player.lastDirection = Math.atan2(dy, dx);
+      // Dungeon Quest is a fixed-angle 2D game: vertical movement never rotates the hero.
+      // Only horizontal input changes the stored visual facing direction.
+      if (dx > 0) this.player.facing = "right";
+      if (dx < 0) this.player.facing = "left";
+      this.player.rotation = 0;
       this.moveEntity(this.player, dx * this.player.speed * delta, dy * this.player.speed * delta);
       if (this.tutorialStep === 0) { this.tutorialStep = 1; this.setTip("Good! Press Space to swing your sword at a nearby monster."); }
     }
@@ -443,14 +447,14 @@ export class DungeonQuest {
 
   attack() {
     if (this.state !== "playing" || this.player.attackCooldown > 0) return;
-    this.player.attackCooldown = 0.42; this.player.attackTimer = 0.22; this.tutorialStep = Math.max(this.tutorialStep, 2); this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger."); this.playSound(180, 0.06); this.burst(this.player.x + Math.cos(this.player.lastDirection) * 34, this.player.y + Math.sin(this.player.lastDirection) * 34, "#ffe16b", 8);
+    this.player.attackCooldown = 0.42; this.player.attackTimer = 0.22; this.player.rotation = 0; this.tutorialStep = Math.max(this.tutorialStep, 2); this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger."); this.playSound(180, 0.06); const attackDirection = this.player.facing === "left" ? -1 : 1; this.burst(this.player.x + attackDirection * 34, this.player.y, "#ffe16b", 8);
     for (const enemy of this.enemies) {
       if (enemy.dead || distance(enemy, this.player) > 93 + enemy.radius) continue;
-      const difference = Math.abs(Math.atan2(Math.sin(angleBetween(this.player, enemy) - this.player.lastDirection), Math.cos(angleBetween(this.player, enemy) - this.player.lastDirection)));
-      if (difference > 1.3) continue;
+      const horizontalDistance = enemy.x - this.player.x;
+      const isOnFacingSide = attackDirection * horizontalDistance > -12;
+      if (!isOnFacingSide || Math.abs(enemy.y - this.player.y) > 72) continue;
       this.damageEnemy(enemy, this.player.damage);
-      const push = angleBetween(this.player, enemy);
-      this.moveEntity(enemy, Math.cos(push) * 17, Math.sin(push) * 17);
+      this.moveEntity(enemy, attackDirection * 17, 0);
     }
   }
 
@@ -640,6 +644,8 @@ export class DungeonQuest {
 
   handleKeyDown(event) {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
+    if (this.player && (event.code === "KeyA" || event.code === "ArrowLeft")) this.player.facing = "left";
+    if (this.player && (event.code === "KeyD" || event.code === "ArrowRight")) this.player.facing = "right";
     if (event.code === "Escape") { this.togglePause(); return; }
     if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
     if (event.code === "Space") this.attack();
@@ -689,5 +695,5 @@ export class DungeonQuest {
     const width = enemy.boss ? 78 : 42; ctx.fillStyle = "rgba(12,18,31,0.75)"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width, 5); ctx.fillStyle = enemy.boss ? "#ff967b" : "#73e19a"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width * clamp(enemy.hp / enemy.maxHp, 0, 1), 5); if (enemy.boss) { ctx.fillStyle = "#fff1c2"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(enemy.name, enemy.x, enemy.y - enemy.radius - 24); }
   }
 
-  drawPlayer() { const ctx = this.ctx; const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0; if (blink) return; ctx.save(); ctx.translate(this.player.x, this.player.y); ctx.rotate(this.player.lastDirection); ctx.fillStyle = "#4b86ef"; ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#83c9ff"; ctx.beginPath(); ctx.arc(0, -7, 12, Math.PI, 0); ctx.fill(); ctx.fillStyle = "#203a62"; ctx.fillRect(-8, -4, 4, 5); ctx.fillRect(4, -4, 4, 5); ctx.fillStyle = "#ffd45e"; ctx.fillRect(-14, 13, 28, 5); if (this.player.attackTimer > 0) { ctx.strokeStyle = "#ffe16b"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.beginPath(); ctx.arc(30, 0, 42, -0.9, 0.9); ctx.stroke(); } else { ctx.strokeStyle = "#e8f2ff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(33, 0); ctx.stroke(); } ctx.restore(); }
+  drawPlayer() { const ctx = this.ctx; const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0; if (blink) return; ctx.save(); ctx.translate(this.player.x, this.player.y); ctx.scale(this.player.facing === "left" ? -1 : 1, 1); ctx.fillStyle = "#4b86ef"; ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#83c9ff"; ctx.beginPath(); ctx.arc(0, -7, 12, Math.PI, 0); ctx.fill(); ctx.fillStyle = "#203a62"; ctx.fillRect(-8, -4, 4, 5); ctx.fillRect(4, -4, 4, 5); ctx.fillStyle = "#ffd45e"; ctx.fillRect(-14, 13, 28, 5); if (this.player.attackTimer > 0) { ctx.strokeStyle = "#ffe16b"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.beginPath(); ctx.arc(30, 0, 42, -0.9, 0.9); ctx.stroke(); } else { ctx.strokeStyle = "#e8f2ff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(33, 0); ctx.stroke(); } ctx.restore(); }
 }
