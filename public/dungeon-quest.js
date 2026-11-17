@@ -162,10 +162,11 @@ export class DungeonQuest {
   }
 
   bindEvents() {
-    this.canvas.addEventListener("keydown", (event) => this.handleKeyDown(event));
-    this.canvas.addEventListener("keyup", (event) => this.handleKeyUp(event));
+    window.addEventListener("keydown", (event) => this.handleKeyDown(event), true);
+    window.addEventListener("keyup", (event) => this.handleKeyUp(event), true);
+    this.canvas.addEventListener("blur", () => this.resetGameplayInput());
     this.canvas.addEventListener("mousedown", (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || this.state !== "playing") return;
       event.preventDefault();
       this.canvas.focus();
       this.mouseDown = true;
@@ -195,7 +196,10 @@ export class DungeonQuest {
     });
     this.questionContinue.addEventListener("click", () => this.continueQuestion());
     window.addEventListener("mouseup", () => { this.mouseDown = false; });
-    window.addEventListener("blur", () => { if (this.state === "playing") this.togglePause(true); });
+    window.addEventListener("blur", () => {
+      this.resetGameplayInput();
+      if (this.state === "playing") this.togglePause(true);
+    });
   }
 
   populateStudySets() {
@@ -226,8 +230,8 @@ export class DungeonQuest {
   }
 
   close() {
+    this.resetGameplayInput();
     this.state = "menu";
-    this.keys.clear();
     this.shell.hidden = true;
     this.hideHud();
     this.drawMenuBackdrop();
@@ -293,7 +297,7 @@ export class DungeonQuest {
     }
     const startRoom = this.rooms[0];
     const exitRoom = this.rooms[this.rooms.length - 1];
-    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
     this.exit = { x: exitRoom.cx * TILE, y: exitRoom.cy * TILE, active: true };
     this.chests = this.rooms.slice(1, Math.min(this.rooms.length, 4)).map((room, index) => ({ x: room.cx * TILE, y: room.cy * TILE, opened: false, index }));
     this.shrines = this.rooms.slice(3, 5).map((room, index) => ({ x: room.cx * TILE + 10, y: room.cy * TILE - 10, used: false, index }));
@@ -374,6 +378,8 @@ export class DungeonQuest {
     if (!this.player) return null;
     const movement = this.getMovementVector();
     this.player.rotation = 0;
+    this.player.movementVector = movement ? { x: movement.x, y: movement.y } : null;
+    this.player.velocity = movement ? { x: movement.x * this.player.speed, y: movement.y * this.player.speed } : { x: 0, y: 0 };
     if (!movement) return null;
     if (movement.x > 0) this.player.visualFacing = "right";
     if (movement.x < 0) this.player.visualFacing = "left";
@@ -395,7 +401,7 @@ export class DungeonQuest {
     if (this.mouseDown) this.attack();
     const movement = this.updateMovementIntent();
     if (movement) {
-      this.moveEntity(this.player, movement.x * this.player.speed * delta, movement.y * this.player.speed * delta);
+      this.moveEntity(this.player, this.player.velocity.x * delta, this.player.velocity.y * delta);
       if (this.tutorialStep === 0) { this.tutorialStep = 1; this.setTip("Good! Press Space to swing your sword at a nearby monster."); }
     }
     this.updateEnemies(delta);
@@ -508,15 +514,17 @@ export class DungeonQuest {
     const scaleX = canvasRect.width / this.canvas.width;
     const scaleY = canvasRect.height / this.canvas.height;
     const anchorX = canvasRect.left - stageRect.left + (chest.x - this.camera.x) * scaleX;
-    const anchorY = canvasRect.top - stageRect.top + (chest.y - this.camera.y - 24) * scaleY;
-    const promptWidth = this.interactPrompt.offsetWidth || 150;
-    const promptHeight = this.interactPrompt.offsetHeight || 28;
-    const minX = promptWidth / 2 + 8;
-    const maxX = stageRect.width - promptWidth / 2 - 8;
-    const minY = promptHeight + 8;
-    const maxY = stageRect.height - 8;
-    this.interactPrompt.style.left = `${clamp(anchorX, minX, maxX)}px`;
-    this.interactPrompt.style.top = `${clamp(anchorY, minY, maxY)}px`;
+    const anchorY = canvasRect.top - stageRect.top + (chest.y - this.camera.y) * scaleY;
+    this.interactPrompt.style.left = `${anchorX}px`;
+    this.interactPrompt.style.top = `${anchorY}px`;
+  }
+
+  resetGameplayInput() {
+    this.keys.clear();
+    this.mouseDown = false;
+    if (!this.player) return;
+    this.player.movementVector = null;
+    this.player.velocity = { x: 0, y: 0 };
   }
 
   moveEntity(entity, dx, dy) {
@@ -603,6 +611,7 @@ export class DungeonQuest {
 
   askQuestion(context, target) {
     if (this.state !== "playing") return;
+    this.resetGameplayInput();
     const question = this.reviewQueue.length && this.questionCursor % 3 === 0 ? this.reviewQueue.shift() : this.questions[this.questionCursor++ % this.questions.length];
     const options = [...new Set([...(question.options || []), question.answer])].slice(0, 4);
     while (options.length < 2) options.push("Try checking the notes again.");
@@ -656,7 +665,7 @@ export class DungeonQuest {
     else if (target.index !== undefined && this.shrines.includes(target)) { if (correct) this.useShrine(target); }
     else if (target === this.exit) { if (correct) this.completeFloor(); }
     this.questionSession = null;
-    if (this.state === "question") { this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
+    if (this.state === "question") { this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
   }
 
   castSpell() {
@@ -684,9 +693,9 @@ export class DungeonQuest {
 
   continueResult() { if (this.pendingResultAction) { const action = this.pendingResultAction; this.pendingResultAction = null; action(); } }
 
-  togglePause(forcePause = false) { if (this.state === "playing" || forcePause) { this.state = "paused"; this.showOnly("pause"); } else if (this.state === "paused") this.resumeQuest(); }
-  resumeQuest() { this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
-  quitToMenu() { this.populateStudySets(); this.state = "menu"; this.hideHud(); this.showOnly("start"); this.drawMenuBackdrop(); }
+  togglePause(forcePause = false) { if (this.state === "playing" || forcePause) { this.resetGameplayInput(); this.state = "paused"; this.showOnly("pause"); } else if (this.state === "paused") this.resumeQuest(); }
+  resumeQuest() { this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
+  quitToMenu() { this.resetGameplayInput(); this.populateStudySets(); this.state = "menu"; this.hideHud(); this.showOnly("start"); this.drawMenuBackdrop(); }
 
   openInventory() { if (this.state !== "playing" && this.state !== "paused") return; this.stateBeforeModal = this.state; this.state = "inventory"; this.renderInventory(); this.showOnly("inventory"); }
   closeModal() { if (this.state === "inventory" || this.state === "settings") { this.state = this.stateBeforeModal || "playing"; this.showOnly(this.state === "paused" ? "pause" : null); this.canvas.focus(); } }
@@ -735,6 +744,7 @@ export class DungeonQuest {
   hideHud() { this.hud.hidden = true; }
 
   showOnly(panel) {
+    this.resetGameplayInput();
     this.hideInteractionPrompt();
     const panels = { start: this.startPanel, question: this.questionPanel, pause: this.pausePanel, result: this.resultPanel, inventory: this.inventoryPanel, settings: this.settingsPanel };
     Object.values(panels).forEach((element) => { if (element) element.hidden = true; });
@@ -747,23 +757,24 @@ export class DungeonQuest {
   setTip(message) { this.tutorialTip.textContent = message; }
 
   handleKeyDown(event) {
+    if (event.code === "Escape") { this.togglePause(); return; }
+    if (this.state !== "playing") return;
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
+    if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
     if (MOVEMENT_CODES.has(event.code)) {
       this.keys.add(event.code);
       this.updateMovementIntent();
+      return;
     }
-    if (event.code === "Escape") { this.togglePause(); return; }
-    if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
     if (event.code === "Space") this.attack();
     if (event.code === "KeyE") this.interact();
     if (event.code === "KeyQ") this.special();
     if (event.code === "KeyP") this.usePotion();
-    this.keys.add(event.code);
   }
 
   handleKeyUp(event) {
     this.keys.delete(event.code);
-    if (MOVEMENT_CODES.has(event.code)) this.updateMovementIntent();
+    if (MOVEMENT_CODES.has(event.code) && this.state === "playing") this.updateMovementIntent();
   }
 
   burst(x, y, color, count) { for (let index = 0; index < count; index += 1) { const angle = Math.random() * Math.PI * 2; const speed = 25 + Math.random() * 115; this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, size: 2 + Math.random() * 3, color, life: 0.35 + Math.random() * 0.5 }); } }

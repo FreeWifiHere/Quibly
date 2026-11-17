@@ -360,7 +360,7 @@ const dungeonQuest = new DungeonQuest({
   resultKicker: document.querySelector("#dungeon-result-kicker"),
   resultTitle: document.querySelector("#dungeon-result-title"),
   resultCopy: document.querySelector("#dungeon-result-copy"),
-  resultSummary: document.querySelector("#dungeon-reward-summary"),
+  rewardSummary: document.querySelector("#dungeon-reward-summary"),
   resultEmblem: document.querySelector("#dungeon-result-emblem"),
   saveNote: document.querySelector("#dungeon-save-note"),
   tutorialTip: document.querySelector("#dungeon-tutorial-tip"),
