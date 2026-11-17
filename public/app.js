@@ -1,4 +1,5 @@
 import { getProgress, getSampleSets, getStudySets, recordCorrectAnswer, recordGamePlayed, saveStudySet } from "./storage.js";
+import { DungeonQuest } from "./dungeon-quest.js";
 
 const form = document.querySelector("#builder-form");
 const notesInput = document.querySelector("#notes");
@@ -317,5 +318,62 @@ document.querySelectorAll("[data-game-style]").forEach((button) => {
 });
 
 form.addEventListener("submit", createGame);
+window.addEventListener("quibly:progress-changed", (event) => {
+  const detail = event.detail || {};
+  updateProgressUI(detail.progress || getProgress());
+  if (detail.leveledUp) showLevelUp(detail.progress.level);
+});
+
+const dungeonQuest = new DungeonQuest({
+  shell: document.querySelector("#dungeon-section"),
+  canvas: document.querySelector("#dungeon-canvas"),
+  overlay: document.querySelector("#dungeon-overlay"),
+  hud: document.querySelector("#dungeon-hud"),
+  startPanel: document.querySelector("#dungeon-start-panel"),
+  questionPanel: document.querySelector("#dungeon-question-panel"),
+  pausePanel: document.querySelector("#dungeon-pause-panel"),
+  resultPanel: document.querySelector("#dungeon-result-panel"),
+  inventoryPanel: document.querySelector("#dungeon-inventory-panel"),
+  settingsPanel: document.querySelector("#dungeon-settings-panel"),
+  studySetSelect: document.querySelector("#dungeon-study-set"),
+  startButton: document.querySelector("#dungeon-start-button"),
+  tutorialButton: document.querySelector("#dungeon-tutorial-button"),
+  backButton: document.querySelector("#dungeon-back-button"),
+  pauseButton: document.querySelector("#dungeon-pause-button"),
+  resumeButton: document.querySelector("#dungeon-resume-button"),
+  settingsButton: document.querySelector("#dungeon-settings-button"),
+  quitButton: document.querySelector("#dungeon-quit-button"),
+  inventoryButton: document.querySelector("#dungeon-inventory-button"),
+  inventoryClose: document.querySelector("#dungeon-inventory-close"),
+  settingsClose: document.querySelector("#dungeon-settings-close"),
+  potionButton: document.querySelector("#dungeon-potion-button"),
+  resultButton: document.querySelector("#dungeon-result-button"),
+  soundToggle: document.querySelector("#dungeon-sound-toggle"),
+  questionContext: document.querySelector("#dungeon-question-context"),
+  questionTitle: document.querySelector("#dungeon-question-title"),
+  questionText: document.querySelector("#dungeon-question-text"),
+  options: document.querySelector("#dungeon-options"),
+  questionFeedback: document.querySelector("#dungeon-question-feedback"),
+  questionContinue: document.querySelector("#dungeon-question-continue"),
+  resultKicker: document.querySelector("#dungeon-result-kicker"),
+  resultTitle: document.querySelector("#dungeon-result-title"),
+  resultCopy: document.querySelector("#dungeon-result-copy"),
+  resultSummary: document.querySelector("#dungeon-reward-summary"),
+  resultEmblem: document.querySelector("#dungeon-result-emblem"),
+  saveNote: document.querySelector("#dungeon-save-note"),
+  tutorialTip: document.querySelector("#dungeon-tutorial-tip"),
+  healthBar: document.querySelector("#dungeon-health-bar"),
+  healthValue: document.querySelector("#dungeon-health-value"),
+  floorValue: document.querySelector("#dungeon-floor-value"),
+  coinsValue: document.querySelector("#dungeon-coins-value"),
+  levelValue: document.querySelector("#dungeon-level-value"),
+  energyBar: document.querySelector("#dungeon-energy-bar"),
+  potionsValue: document.querySelector("#dungeon-potions-value"),
+  inventoryStats: document.querySelector("#dungeon-inventory-stats"),
+  inventoryList: document.querySelector("#dungeon-inventory-list"),
+  achievementList: document.querySelector("#dungeon-achievement-list"),
+});
+
+document.querySelector("[data-launch-dungeon]")?.addEventListener("click", () => dungeonQuest.open());
 updateProgressUI();
 renderLibrary();

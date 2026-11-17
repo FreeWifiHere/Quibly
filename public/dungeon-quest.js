@@ -1,0 +1,693 @@
+import { getProgress, getStudySets, recordCorrectAnswer, recordGamePlayed } from "./storage.js";
+
+const SAVE_KEY = "quibly.dungeonQuest.v1";
+const SAVE_VERSION = 1;
+const TILE = 48;
+const WORLD_COLS = 32;
+const WORLD_ROWS = 22;
+const XP_EVENT = "quibly:progress-changed";
+
+const RARITY = {
+  Common: { color: "#a8bfd3", score: 1 },
+  Uncommon: { color: "#54cf8b", score: 2 },
+  Rare: { color: "#5aa6ff", score: 3 },
+  Epic: { color: "#ad7af5", score: 4 },
+  Legendary: { color: "#ffc94e", score: 5 },
+};
+
+const DEFAULT_WEAPON = {
+  id: "rusty-sword",
+  name: "Rusty Sword",
+  type: "weapon",
+  rarity: "Common",
+  damage: 0,
+  description: "A well-loved starter blade. Every hero begins somewhere.",
+};
+
+const DEFAULT_SAVE = {
+  version: SAVE_VERSION,
+  highestFloor: 1,
+  coins: 0,
+  potions: 1,
+  unlockedEquipment: [DEFAULT_WEAPON],
+  equipped: { weapon: DEFAULT_WEAPON.id, armor: null },
+  achievements: [],
+  settings: { muted: false },
+  tutorialComplete: false,
+};
+
+const ENEMY_DATA = {
+  slime: { name: "Slime", hp: 32, speed: 42, damage: 7, color: "#52d797", accent: "#b3f47c", radius: 17 },
+  skeleton: { name: "Skeleton", hp: 58, speed: 61, damage: 12, color: "#dce6ed", accent: "#71869b", radius: 17 },
+  goblin: { name: "Goblin", hp: 46, speed: 94, damage: 10, color: "#a77bf1", accent: "#ffc65a", radius: 16 },
+  mage: { name: "Dark Mage", hp: 52, speed: 48, damage: 14, color: "#6047b6", accent: "#f080bc", radius: 17 },
+};
+
+const THEMES = [
+  { floor: "#27385b", tile: "#34476b", tileAlt: "#304264", wall: "#17243f", edge: "#52688e", glow: "#80c8ff", accent: "#ffd267" },
+  { floor: "#3c345d", tile: "#50436f", tileAlt: "#483d69", wall: "#282242", edge: "#7666a1", glow: "#d48bff", accent: "#ffb36a" },
+  { floor: "#244e55", tile: "#32636a", tileAlt: "#2e5a64", wall: "#183b45", edge: "#5e9392", glow: "#76e6d0", accent: "#ffde73" },
+];
+
+function integer(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function angleBetween(a, b) {
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+function normalizeSave(value) {
+  if (!value || typeof value !== "object") return structuredClone(DEFAULT_SAVE);
+  const equipment = Array.isArray(value.unlockedEquipment) ? value.unlockedEquipment.filter((item) => item && typeof item === "object" && item.id && item.name) : [];
+  const mergedEquipment = equipment.some((item) => item.id === DEFAULT_WEAPON.id) ? equipment : [DEFAULT_WEAPON, ...equipment];
+  const equipped = value.equipped && typeof value.equipped === "object" ? value.equipped : {};
+  return {
+    version: SAVE_VERSION,
+    highestFloor: clamp(integer(value.highestFloor, 1), 1, 999),
+    coins: integer(value.coins),
+    potions: clamp(integer(value.potions), 0, 99),
+    unlockedEquipment: mergedEquipment.map((item) => ({
+      id: String(item.id), name: String(item.name), type: item.type === "armor" ? "armor" : "weapon",
+      rarity: RARITY[item.rarity] ? item.rarity : "Common", damage: integer(item.damage), armor: integer(item.armor), description: String(item.description || "A useful dungeon find."),
+    })),
+    equipped: { weapon: String(equipped.weapon || DEFAULT_WEAPON.id), armor: equipped.armor ? String(equipped.armor) : null },
+    achievements: Array.isArray(value.achievements) ? [...new Set(value.achievements.map(String))] : [],
+    settings: { muted: Boolean(value.settings?.muted) },
+    tutorialComplete: Boolean(value.tutorialComplete),
+  };
+}
+
+function loadSave() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+    const save = normalizeSave(parsed);
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    return save;
+  } catch {
+    return structuredClone(DEFAULT_SAVE);
+  }
+}
+
+function readQuestions(studySet) {
+  const generated = studySet?.game?.questions;
+  if (Array.isArray(generated) && generated.length) {
+    return generated.filter((item) => item && item.question && item.answer).map((item) => ({
+      question: String(item.question), answer: String(item.answer), explanation: String(item.explanation || "That answer is supported by your notes."), options: Array.isArray(item.options) ? item.options.map(String).filter(Boolean) : [],
+    }));
+  }
+
+  const sentences = String(studySet?.notes || "").split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length > 18);
+  const facts = sentences.length ? sentences : [String(studySet?.notes || "Review the key ideas in this study set.")];
+  return facts.slice(0, 6).map((fact, index) => {
+    const distractors = facts.filter((_, factIndex) => factIndex !== index).slice(0, 2);
+    while (distractors.length < 2) distractors.push("That idea is not in this study set.");
+    return {
+      question: `Which statement is found in your notes?`, answer: fact, explanation: "That sentence comes directly from the selected study set.", options: [fact, ...distractors].sort(() => Math.random() - 0.5),
+    };
+  });
+}
+
+export class DungeonQuest {
+  constructor(elements) {
+    Object.assign(this, elements);
+    this.canvas.width = 960;
+    this.canvas.height = 540;
+    this.ctx = this.canvas.getContext("2d");
+    this.save = loadSave();
+    this.state = "menu";
+    this.animationFrame = 0;
+    this.lastTime = 0;
+    this.keys = new Set();
+    this.currentSet = null;
+    this.questions = [];
+    this.questionCursor = 0;
+    this.reviewQueue = [];
+    this.questionSession = null;
+    this.pendingResultAction = null;
+    this.floor = 1;
+    this.level = 1;
+    this.world = [];
+    this.rooms = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.loot = [];
+    this.particles = [];
+    this.floaters = [];
+    this.telegraphs = [];
+    this.shake = 0;
+    this.camera = { x: 0, y: 0 };
+    this.rngSeed = 1;
+    this.tutorialStep = 0;
+    this.audioContext = null;
+    this.bindEvents();
+    this.populateStudySets();
+    this.renderInventory();
+    this.updateSettingsUI();
+    this.drawMenuBackdrop();
+  }
+
+  bindEvents() {
+    this.canvas.addEventListener("keydown", (event) => this.handleKeyDown(event));
+    this.canvas.addEventListener("keyup", (event) => this.handleKeyUp(event));
+    this.canvas.addEventListener("click", () => this.canvas.focus());
+    this.startButton.addEventListener("click", () => this.startQuest());
+    this.tutorialButton.addEventListener("click", () => this.showTutorial());
+    this.pauseButton.addEventListener("click", () => this.togglePause());
+    this.resumeButton.addEventListener("click", () => this.resumeQuest());
+    this.quitButton.addEventListener("click", () => this.quitToMenu());
+    this.inventoryButton.addEventListener("click", () => this.openInventory());
+    this.inventoryClose.addEventListener("click", () => this.closeModal());
+    this.settingsButton.addEventListener("click", () => { this.stateBeforeModal = "paused"; this.state = "settings"; this.updateSettingsUI(); this.showOnly("settings"); });
+    this.settingsClose.addEventListener("click", () => this.closeModal());
+    this.potionButton.addEventListener("click", () => this.usePotion());
+    this.resultButton.addEventListener("click", () => this.continueResult());
+    this.backButton.addEventListener("click", () => this.close());
+    this.soundToggle.addEventListener("change", () => { this.save.settings.muted = !this.soundToggle.checked; this.persist(); });
+    this.options.addEventListener("click", (event) => {
+      const option = event.target.closest("button[data-answer]");
+      if (option) this.answerQuestion(Number(option.dataset.answer), option);
+    });
+    this.questionContinue.addEventListener("click", () => this.continueQuestion());
+    window.addEventListener("blur", () => { if (this.state === "playing") this.togglePause(true); });
+  }
+
+  populateStudySets() {
+    this.studySetSelect.innerHTML = "";
+    const sets = getStudySets();
+    sets.forEach((set) => {
+      const option = document.createElement("option");
+      option.value = set.id;
+      option.textContent = set.title || "Study set";
+      this.studySetSelect.appendChild(option);
+    });
+    if (!sets.length) {
+      const option = document.createElement("option");
+      option.textContent = "Create a study set first";
+      option.value = "";
+      this.studySetSelect.appendChild(option);
+    }
+  }
+
+  open() {
+    this.populateStudySets();
+    this.shell.hidden = false;
+    this.resultsPanel?.setAttribute("hidden", "true");
+    this.showOnly("start");
+    this.state = "menu";
+    this.drawMenuBackdrop();
+    this.shell.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  close() {
+    this.state = "menu";
+    this.keys.clear();
+    this.shell.hidden = true;
+    this.hideHud();
+    this.drawMenuBackdrop();
+    document.querySelector("#play-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  startQuest() {
+    const sets = getStudySets();
+    this.currentSet = sets.find((set) => set.id === this.studySetSelect.value) || sets[0];
+    if (!this.currentSet) {
+      this.setTip("Create a study set first, then return here to begin your quest.");
+      return;
+    }
+    this.questions = readQuestions(this.currentSet);
+    if (!this.questions.length) {
+      this.setTip("That study set needs a little more text before the dungeon can build questions.");
+      return;
+    }
+    this.save = loadSave();
+    this.floor = 1;
+    this.level = getProgress().level;
+    this.questionCursor = 0;
+    this.reviewQueue = [];
+    this.tutorialStep = this.save.tutorialComplete ? 5 : 0;
+    recordGamePlayed();
+    this.dispatchProgress();
+    this.generateFloor();
+    this.state = "playing";
+    this.showOnly(null);
+    this.showHud();
+    this.canvas.focus();
+    this.setTip(this.save.tutorialComplete ? "Explore the rooms. Press E near glowing objects." : "Tutorial: move with WASD or the arrow keys.");
+    this.playSound(420, 0.08);
+    if (!this.animationFrame) {
+      this.lastTime = performance.now();
+      this.animationFrame = requestAnimationFrame((time) => this.loop(time));
+    }
+  }
+
+  showTutorial() {
+    this.setTip("Move with WASD · Space attacks · E interacts · Q charges a study spell · Esc pauses.");
+  }
+
+  generateFloor() {
+    this.rngSeed = Math.floor(Math.random() * 100000) + this.floor * 17;
+    this.world = Array.from({ length: WORLD_ROWS }, () => Array(WORLD_COLS).fill(1));
+    this.rooms = [];
+    const roomCount = 7 + Math.min(3, Math.floor(this.floor / 2));
+    for (let attempt = 0; this.rooms.length < roomCount && attempt < 80; attempt += 1) {
+      const width = 5 + this.randomInt(4);
+      const height = 4 + this.randomInt(3);
+      const x = 1 + this.randomInt(WORLD_COLS - width - 2);
+      const y = 1 + this.randomInt(WORLD_ROWS - height - 2);
+      const room = { x, y, width, height, cx: x + width / 2, cy: y + height / 2 };
+      if (this.rooms.some((other) => room.x < other.x + other.width + 1 && room.x + room.width + 1 > other.x && room.y < other.y + other.height + 1 && room.y + room.height + 1 > other.y)) continue;
+      this.rooms.push(room);
+      this.carveRoom(room);
+      if (this.rooms.length > 1) this.carveCorridor(this.rooms[this.rooms.length - 2], room);
+    }
+    if (this.rooms.length < 2) {
+      this.rooms = [{ x: 2, y: 2, width: 8, height: 6, cx: 6, cy: 5 }, { x: 21, y: 13, width: 8, height: 6, cx: 25, cy: 16 }];
+      this.carveRoom(this.rooms[0]); this.carveRoom(this.rooms[1]); this.carveCorridor(this.rooms[0], this.rooms[1]);
+    }
+    const startRoom = this.rooms[0];
+    const exitRoom = this.rooms[this.rooms.length - 1];
+    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, lastDirection: 0, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.exit = { x: exitRoom.cx * TILE, y: exitRoom.cy * TILE, active: true };
+    this.chests = this.rooms.slice(1, Math.min(this.rooms.length, 4)).map((room, index) => ({ x: room.cx * TILE, y: room.cy * TILE, opened: false, index }));
+    this.shrines = this.rooms.slice(3, 5).map((room, index) => ({ x: room.cx * TILE + 10, y: room.cy * TILE - 10, used: false, index }));
+    this.enemies = [];
+    this.projectiles = [];
+    this.loot = [];
+    this.particles = [];
+    this.floaters = [];
+    this.telegraphs = [];
+    const enemyCount = 3 + this.floor * 2;
+    for (let index = 0; index < enemyCount; index += 1) {
+      const room = this.rooms[1 + this.randomInt(Math.max(1, this.rooms.length - 1))];
+      const types = this.floor >= 3 ? ["slime", "skeleton", "goblin", "mage"] : ["slime", "skeleton", "goblin"];
+      this.spawnEnemy(types[this.randomInt(types.length)], room);
+    }
+    if (this.floor % 5 === 0) {
+      this.spawnBoss(exitRoom);
+      this.setTip("The Stone Guardian guards this floor. Watch for its telegraphed attacks.");
+    }
+    this.applyEquipment();
+    this.updateHud();
+    this.camera.x = clamp(this.player.x - this.canvas.width / 2, 0, WORLD_COLS * TILE - this.canvas.width);
+    this.camera.y = clamp(this.player.y - this.canvas.height / 2, 0, WORLD_ROWS * TILE - this.canvas.height);
+    this.persist();
+  }
+
+  carveRoom(room) {
+    for (let y = Math.floor(room.y); y < room.y + room.height; y += 1) for (let x = Math.floor(room.x); x < room.x + room.width; x += 1) this.world[y][x] = 0;
+  }
+
+  carveCorridor(from, to) {
+    let x = Math.floor(from.cx); let y = Math.floor(from.cy); const targetX = Math.floor(to.cx); const targetY = Math.floor(to.cy);
+    while (x !== targetX) { this.world[y][x] = 0; x += x < targetX ? 1 : -1; }
+    while (y !== targetY) { this.world[y][x] = 0; y += y < targetY ? 1 : -1; }
+    this.world[y][x] = 0;
+  }
+
+  random() {
+    this.rngSeed = (this.rngSeed * 1664525 + 1013904223) % 4294967296;
+    return this.rngSeed / 4294967296;
+  }
+
+  randomInt(max) { return Math.floor(this.random() * Math.max(1, max)); }
+
+  spawnEnemy(type, room) {
+    const data = ENEMY_DATA[type];
+    const enemy = { id: `${type}-${Math.random()}`, type, name: data.name, x: (room.x + 1 + this.randomInt(Math.max(1, room.width - 2))) * TILE, y: (room.y + 1 + this.randomInt(Math.max(1, room.height - 2))) * TILE, radius: data.radius, maxHp: data.hp + Math.max(0, this.floor - 1) * 7, hp: data.hp + Math.max(0, this.floor - 1) * 7, speed: data.speed + Math.min(22, this.floor * 2), damage: data.damage + Math.floor(this.floor / 3), cooldown: this.random(), hitFlash: 0, dead: false, phase: this.random() * 5, dash: 0 };
+    if (distance(enemy, this.player) < 170) { enemy.x += 160; enemy.y += 80; }
+    this.enemies.push(enemy);
+  }
+
+  spawnBoss(room) {
+    const hp = 420 + this.floor * 24;
+    this.enemies.push({ id: "stone-guardian", type: "boss", name: "The Stone Guardian", x: room.cx * TILE, y: room.cy * TILE, radius: 32, maxHp: hp, hp, speed: 40, damage: 20 + this.floor, cooldown: 1.3, hitFlash: 0, phase: 0, dead: false, dash: 0, boss: true });
+  }
+
+  loop(time) {
+    const delta = Math.min(0.033, (time - this.lastTime) / 1000 || 0);
+    this.lastTime = time;
+    if (this.state === "playing") this.update(delta);
+    if (this.state !== "menu" || !this.shell.hidden) this.draw();
+    this.animationFrame = requestAnimationFrame((nextTime) => this.loop(nextTime));
+  }
+
+  update(delta) {
+    if (!this.player) return;
+    this.player.attackCooldown = Math.max(0, this.player.attackCooldown - delta);
+    this.player.attackTimer = Math.max(0, this.player.attackTimer - delta);
+    this.player.invulnerable = Math.max(0, this.player.invulnerable - delta);
+    this.player.potionCooldown = Math.max(0, this.player.potionCooldown - delta);
+    this.shake = Math.max(0, this.shake - delta * 2.7);
+    let dx = 0; let dy = 0;
+    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) dx -= 1;
+    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) dx += 1;
+    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) dy -= 1;
+    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) dy += 1;
+    if (dx || dy) {
+      const length = Math.hypot(dx, dy); dx /= length; dy /= length;
+      this.player.lastDirection = Math.atan2(dy, dx);
+      this.moveEntity(this.player, dx * this.player.speed * delta, dy * this.player.speed * delta);
+      if (this.tutorialStep === 0) { this.tutorialStep = 1; this.setTip("Good! Press Space to swing your sword at a nearby monster."); }
+    }
+    this.updateEnemies(delta);
+    this.updateProjectiles(delta);
+    this.updateEffects(delta);
+    this.updateCamera(delta);
+    this.updateHud();
+  }
+
+  updateEnemies(delta) {
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      enemy.cooldown = Math.max(0, enemy.cooldown - delta);
+      enemy.hitFlash = Math.max(0, enemy.hitFlash - delta);
+      enemy.phase += delta;
+      const distanceToPlayer = distance(enemy, this.player);
+      const direction = angleBetween(enemy, this.player);
+      if (enemy.type === "mage") {
+        if (distanceToPlayer < 200) this.moveEntity(enemy, -Math.cos(direction) * enemy.speed * delta, -Math.sin(direction) * enemy.speed * delta);
+        else if (distanceToPlayer > 285) this.moveEntity(enemy, Math.cos(direction) * enemy.speed * delta, Math.sin(direction) * enemy.speed * delta);
+        if (enemy.cooldown <= 0 && distanceToPlayer < 390) { enemy.cooldown = 2.2; this.projectiles.push({ x: enemy.x, y: enemy.y, vx: Math.cos(direction) * 210, vy: Math.sin(direction) * 210, radius: 7, damage: enemy.damage, life: 3, color: "#f080bc" }); this.playSound(260, 0.06); }
+      } else if (enemy.type === "boss") {
+        if (distanceToPlayer > 86) this.moveEntity(enemy, Math.cos(direction) * enemy.speed * delta, Math.sin(direction) * enemy.speed * delta);
+        if (enemy.cooldown <= 0) {
+          enemy.cooldown = enemy.hp / enemy.maxHp < 0.48 ? 1.55 : 2.25;
+          this.telegraphs.push({ x: this.player.x, y: this.player.y, radius: enemy.hp / enemy.maxHp < 0.48 ? 100 : 77, life: 0.85, damage: enemy.damage + 8 });
+        }
+      } else {
+        const shouldRush = enemy.type === "goblin" && distanceToPlayer < 230;
+        if (distanceToPlayer > 48 || shouldRush) {
+          const speed = shouldRush && enemy.dash <= 0 ? enemy.speed * 1.45 : enemy.speed;
+          this.moveEntity(enemy, Math.cos(direction) * speed * delta, Math.sin(direction) * speed * delta);
+          if (shouldRush && enemy.dash <= 0) enemy.dash = 1.1;
+        }
+        enemy.dash = Math.max(0, enemy.dash - delta);
+        if (distanceToPlayer < enemy.radius + this.player.radius + 9 && enemy.cooldown <= 0) { enemy.cooldown = enemy.type === "slime" ? 1.2 : 0.92; this.damagePlayer(enemy.damage); }
+      }
+    }
+    for (const telegraph of this.telegraphs) {
+      telegraph.life -= delta;
+      if (telegraph.life <= 0) {
+        if (distance(telegraph, this.player) < telegraph.radius) this.damagePlayer(telegraph.damage);
+        this.burst(telegraph.x, telegraph.y, "#ffbe67", 18);
+      }
+    }
+    this.telegraphs = this.telegraphs.filter((telegraph) => telegraph.life > 0);
+  }
+
+  updateProjectiles(delta) {
+    for (const projectile of this.projectiles) {
+      projectile.x += projectile.vx * delta; projectile.y += projectile.vy * delta; projectile.life -= delta;
+      if (distance(projectile, this.player) < projectile.radius + this.player.radius) { this.damagePlayer(projectile.damage); projectile.life = 0; }
+      if (!this.isWalkable(projectile.x, projectile.y)) projectile.life = 0;
+    }
+    this.projectiles = this.projectiles.filter((projectile) => projectile.life > 0);
+  }
+
+  updateEffects(delta) {
+    for (const particle of this.particles) { particle.x += particle.vx * delta; particle.y += particle.vy * delta; particle.vy += 90 * delta; particle.life -= delta; }
+    this.particles = this.particles.filter((particle) => particle.life > 0);
+    for (const floater of this.floaters) { floater.y -= 24 * delta; floater.life -= delta; }
+    this.floaters = this.floaters.filter((floater) => floater.life > 0);
+  }
+
+  updateCamera(delta) {
+    const targetX = clamp(this.player.x - this.canvas.width / 2, 0, WORLD_COLS * TILE - this.canvas.width);
+    const targetY = clamp(this.player.y - this.canvas.height / 2, 0, WORLD_ROWS * TILE - this.canvas.height);
+    this.camera.x += (targetX - this.camera.x) * Math.min(1, delta * 7);
+    this.camera.y += (targetY - this.camera.y) * Math.min(1, delta * 7);
+  }
+
+  moveEntity(entity, dx, dy) {
+    if (this.isWalkable(entity.x + dx, entity.y, entity.radius)) entity.x += dx;
+    if (this.isWalkable(entity.x, entity.y + dy, entity.radius)) entity.y += dy;
+  }
+
+  isWalkable(x, y, radius = 0) {
+    const points = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]];
+    return points.every(([pointX, pointY]) => {
+      const tileX = Math.floor(pointX / TILE); const tileY = Math.floor(pointY / TILE);
+      return tileX >= 0 && tileX < WORLD_COLS && tileY >= 0 && tileY < WORLD_ROWS && this.world[tileY]?.[tileX] === 0;
+    });
+  }
+
+  attack() {
+    if (this.state !== "playing" || this.player.attackCooldown > 0) return;
+    this.player.attackCooldown = 0.42; this.player.attackTimer = 0.22; this.tutorialStep = Math.max(this.tutorialStep, 2); this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger."); this.playSound(180, 0.06); this.burst(this.player.x + Math.cos(this.player.lastDirection) * 34, this.player.y + Math.sin(this.player.lastDirection) * 34, "#ffe16b", 8);
+    for (const enemy of this.enemies) {
+      if (enemy.dead || distance(enemy, this.player) > 93 + enemy.radius) continue;
+      const difference = Math.abs(Math.atan2(Math.sin(angleBetween(this.player, enemy) - this.player.lastDirection), Math.cos(angleBetween(this.player, enemy) - this.player.lastDirection)));
+      if (difference > 1.3) continue;
+      this.damageEnemy(enemy, this.player.damage);
+      const push = angleBetween(this.player, enemy);
+      this.moveEntity(enemy, Math.cos(push) * 17, Math.sin(push) * 17);
+    }
+  }
+
+  damageEnemy(enemy, amount) {
+    if (enemy.dead) return;
+    enemy.hp -= amount; enemy.hitFlash = 0.16; this.shake = Math.max(this.shake, 0.12); this.floaters.push({ x: enemy.x, y: enemy.y - enemy.radius - 8, text: `-${amount}`, color: "#fff0a5", life: 0.9 }); this.burst(enemy.x, enemy.y, enemy.boss ? "#ffcf6b" : "#f5f7ff", 5);
+    if (enemy.hp <= 0) this.killEnemy(enemy);
+  }
+
+  killEnemy(enemy) {
+    enemy.dead = true; this.burst(enemy.x, enemy.y, enemy.boss ? "#ffd15f" : "#88e5cb", enemy.boss ? 35 : 15); this.playSound(enemy.boss ? 100 : 140, 0.12); if (enemy.boss) { this.save.coins += 100; this.addAchievement("guardian"); this.setTip("The Stone Guardian falls! Find the blue portal to claim the floor reward."); } else { this.save.coins += 3 + this.floor; if (this.random() < 0.18) this.loot.push({ x: enemy.x, y: enemy.y, type: "coin", amount: 5 + this.floor }); } this.persist(); }
+
+  damagePlayer(amount) {
+    if (this.player.invulnerable > 0 || this.state !== "playing") return;
+    this.player.invulnerable = 0.8; this.player.hp = Math.max(0, this.player.hp - amount); this.shake = Math.max(this.shake, 0.22); this.floaters.push({ x: this.player.x, y: this.player.y - 24, text: `-${amount}`, color: "#ff9aab", life: 0.9 }); this.burst(this.player.x, this.player.y, "#ff7891", 8); this.playSound(90, 0.08); if (this.player.hp <= 0) this.gameOver(); }
+
+  special() {
+    if (this.state !== "playing") return;
+    if (this.player.energy < 100) { this.setTip(`Your study spell needs ${100 - Math.floor(this.player.energy)}% more charge. Find a shrine or answer a chest question.`); return; }
+    this.askQuestion("STUDY SPELL", { type: "spell" });
+  }
+
+  usePotion() {
+    if (this.state !== "playing" || this.save.potions <= 0 || this.player.hp >= this.player.maxHp || this.player.potionCooldown > 0) return;
+    this.save.potions -= 1; this.player.hp = Math.min(this.player.maxHp, this.player.hp + 35); this.player.potionCooldown = 0.7; this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); this.setTip("A warm potion restores 35 HP.");
+  }
+
+  interact() {
+    if (this.state !== "playing") return;
+    const chest = this.chests.find((item) => !item.opened && distance(item, this.player) < 64);
+    if (chest) { this.askQuestion("STUDY CHEST", chest); this.tutorialStep = Math.max(this.tutorialStep, 3); return; }
+    const shrine = this.shrines.find((item) => !item.used && distance(item, this.player) < 68);
+    if (shrine) { this.askQuestion("ARCANE SHRINE", shrine); return; }
+    if (distance(this.exit, this.player) < 78) {
+      const bossAlive = this.enemies.some((enemy) => enemy.boss && !enemy.dead);
+      if (bossAlive) { this.setTip("The exit is sealed. Defeat the Stone Guardian first."); return; }
+      this.askQuestion("EXIT PORTAL", this.exit);
+      this.tutorialStep = Math.max(this.tutorialStep, 4);
+      return;
+    }
+    this.setTip("Move closer to a chest, shrine, or blue portal to interact.");
+  }
+
+  askQuestion(context, target) {
+    if (this.state !== "playing") return;
+    const question = this.reviewQueue.length && this.questionCursor % 3 === 0 ? this.reviewQueue.shift() : this.questions[this.questionCursor++ % this.questions.length];
+    const options = [...new Set([...(question.options || []), question.answer])].slice(0, 4);
+    while (options.length < 2) options.push("Try checking the notes again.");
+    this.questionSession = { question, target, answered: false, options };
+    this.questionContext.textContent = context;
+    this.questionTitle.textContent = context === "STUDY SPELL" ? "Answer to unleash your spell" : context === "EXIT PORTAL" ? "Answer to open the next floor" : "Answer to continue your quest";
+    this.questionText.textContent = question.question;
+    this.questionFeedback.textContent = "";
+    this.questionContinue.hidden = true;
+    this.options.innerHTML = "";
+    options.forEach((option, index) => { const button = document.createElement("button"); button.type = "button"; button.className = "dungeon-option"; button.dataset.answer = index; button.textContent = option; this.options.appendChild(button); });
+    this.state = "question";
+    this.showOnly("question");
+    this.options.querySelector("button")?.focus();
+  }
+
+  answerQuestion(index, selectedButton) {
+    if (!this.questionSession || this.questionSession.answered) return;
+    this.questionSession.answered = true;
+    const session = this.questionSession;
+    const selected = session.options[index];
+    const correct = selected.trim().toLowerCase() === session.question.answer.trim().toLowerCase();
+    [...this.options.children].forEach((button) => { button.disabled = true; if (button.textContent.trim().toLowerCase() === session.question.answer.trim().toLowerCase()) button.classList.add("correct"); });
+    if (correct) {
+      selectedButton.classList.add("correct");
+      const result = recordCorrectAnswer();
+      this.level = result.progress.level;
+      this.dispatchProgress(result.progress, result.leveledUp);
+      this.player.energy = clamp(this.player.energy + 34, 0, 100);
+      this.questionFeedback.textContent = `Correct! +10 XP. ${session.question.explanation}`;
+      this.questionFeedback.className = "dungeon-question-feedback is-correct";
+      this.playSound(680, 0.12);
+      if (session.target.type === "spell") this.setTip("Your study spell is ready. Continue to unleash it.");
+    } else {
+      selectedButton.classList.add("incorrect");
+      this.reviewQueue.push(session.question);
+      this.questionFeedback.textContent = `Good try. The answer is: ${session.question.answer}. ${session.question.explanation}`;
+      this.questionFeedback.className = "dungeon-question-feedback is-wrong";
+      this.playSound(110, 0.08);
+    }
+    this.questionContinue.hidden = false;
+  }
+
+  continueQuestion() {
+    const session = this.questionSession;
+    if (!session) return;
+    const correct = this.questionFeedback.classList.contains("is-correct");
+    const target = session.target;
+    if (target.type === "spell") { if (correct) this.castSpell(); }
+    else if (target.index !== undefined && this.chests.includes(target)) { if (correct) this.openChest(target); }
+    else if (target.index !== undefined && this.shrines.includes(target)) { if (correct) this.useShrine(target); }
+    else if (target === this.exit) { if (correct) this.completeFloor(); }
+    this.questionSession = null;
+    if (this.state === "question") { this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
+  }
+
+  castSpell() {
+    this.player.energy = 0; this.tutorialStep = Math.max(this.tutorialStep, 5); this.setTip("Study spell unleashed! Nearby monsters take heavy damage."); this.burst(this.player.x, this.player.y, "#b986ff", 42); this.playSound(760, 0.16);
+    for (const enemy of this.enemies) if (!enemy.dead && distance(enemy, this.player) < 190) { this.damageEnemy(enemy, 34 + this.floor * 2); const direction = angleBetween(this.player, enemy); this.moveEntity(enemy, Math.cos(direction) * 35, Math.sin(direction) * 35); }
+  }
+
+  openChest(chest) {
+    chest.opened = true; const gold = 12 + this.floor * 4; this.save.coins += gold; this.player.energy = clamp(this.player.energy + 20, 0, 100); this.save.potions = clamp(this.save.potions + (this.random() > 0.5 ? 1 : 0), 0, 99); const item = this.randomLoot(); if (item) this.addEquipment(item); this.burst(chest.x, chest.y, "#ffd45e", 22); this.persist(); this.setTip(`Treasure found: +${gold} coins${item ? ` and ${item.name}` : ""}.`); this.playSound(600, 0.14); }
+
+  useShrine(shrine) {
+    shrine.used = true; this.player.hp = Math.min(this.player.maxHp, this.player.hp + 28); this.player.energy = 100; this.burst(shrine.x, shrine.y, "#b884ff", 26); this.persist(); this.setTip("The shrine heals you and fully charges your study spell."); this.playSound(520, 0.12);
+  }
+
+  completeFloor() {
+    const reward = 20 + this.floor * 10; this.save.coins += reward; this.save.highestFloor = Math.max(this.save.highestFloor, this.floor + 1); if (this.floor === 1) this.addAchievement("first-floor"); if (this.floor % 5 === 0) this.addAchievement("guardian"); this.persist(); const wasBoss = this.floor % 5 === 0; const clearedFloor = this.floor; this.floor += 1; this.pendingResultAction = () => { this.generateFloor(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); this.setTip(`Floor ${this.floor} begins. Stay sharp, hero.`); }; this.showResult(wasBoss ? "The Guardian is defeated!" : `Floor ${clearedFloor} cleared!`, wasBoss ? "You outsmarted the Stone Guardian and claimed a legendary reward." : "The portal hums with the next challenge. Your study streak powers the journey.", `+${reward} coins · highest floor ${this.save.highestFloor}`, wasBoss); }
+
+  showResult(title, copy, reward, boss = false) {
+    this.state = "result"; this.resultKicker.textContent = boss ? "BOSS DEFEATED" : "QUEST COMPLETE"; this.resultTitle.textContent = title; this.resultCopy.textContent = copy; this.rewardSummary.textContent = reward; this.resultButton.querySelector("span").textContent = "Enter next floor"; this.resultEmblem.textContent = boss ? "★" : "✦"; this.showOnly("result"); this.playSound(boss ? 760 : 530, 0.16);
+  }
+
+  gameOver() {
+    this.state = "gameover"; this.resultKicker.textContent = "QUEST OVER"; this.resultTitle.textContent = "The dungeon can wait."; this.resultCopy.textContent = "Your run ended, but your Quibly XP and collected rewards are safe. Try again with a new plan."; this.rewardSummary.textContent = `Floor ${this.floor} · ${this.save.coins} coins saved`; this.resultButton.querySelector("span").textContent = "Try the floor again"; this.resultEmblem.textContent = "↻"; this.pendingResultAction = () => { this.generateFloor(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }; this.showOnly("result"); this.playSound(80, 0.18);
+  }
+
+  continueResult() { if (this.pendingResultAction) { const action = this.pendingResultAction; this.pendingResultAction = null; action(); } }
+
+  togglePause(forcePause = false) { if (this.state === "playing" || forcePause) { this.state = "paused"; this.showOnly("pause"); } else if (this.state === "paused") this.resumeQuest(); }
+  resumeQuest() { this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
+  quitToMenu() { this.populateStudySets(); this.state = "menu"; this.hideHud(); this.showOnly("start"); this.drawMenuBackdrop(); }
+
+  openInventory() { if (this.state !== "playing" && this.state !== "paused") return; this.stateBeforeModal = this.state; this.state = "inventory"; this.renderInventory(); this.showOnly("inventory"); }
+  closeModal() { if (this.state === "inventory" || this.state === "settings") { this.state = this.stateBeforeModal || "playing"; this.showOnly(this.state === "paused" ? "pause" : null); this.canvas.focus(); } }
+
+  renderInventory() {
+    const weapon = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.weapon) || DEFAULT_WEAPON;
+    const armor = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.armor);
+    this.inventoryStats.innerHTML = `<span><small>ATTACK</small><strong>${10 + integer(weapon.damage)}</strong></span><span><small>MAX HP</small><strong>${100 + integer(armor?.armor)}</strong></span><span><small>COINS</small><strong>${this.save.coins}</strong></span>`;
+    this.inventoryList.innerHTML = "";
+    this.save.unlockedEquipment.forEach((item) => {
+      const row = document.createElement("div"); row.className = "inventory-item";
+      const info = document.createElement("span"); info.innerHTML = `<strong>${item.name}</strong><small style="color:${RARITY[item.rarity].color}">${item.rarity} · ${item.type === "weapon" ? `+${item.damage} attack` : `+${item.armor} max HP`}</small><em>${item.description}</em>`;
+      const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; const equipped = item.id === this.save.equipped[item.type]; button.textContent = equipped ? "Equipped" : "Equip"; button.disabled = equipped; button.addEventListener("click", () => { this.save.equipped[item.type] = item.id; this.applyEquipment(); this.persist(); this.renderInventory(); }); row.append(info, button); this.inventoryList.appendChild(row);
+    });
+    this.achievementList.innerHTML = this.save.achievements.length ? `<span class="section-kicker">ACHIEVEMENTS</span>${this.save.achievements.map((achievement) => `<span class="achievement-pill">★ ${achievement === "guardian" ? "Guardian breaker" : "First floor"}</span>`).join("")}` : `<span class="section-kicker">ACHIEVEMENTS</span><p>Explore more floors to earn badges.</p>`;
+  }
+
+  randomLoot() {
+    if (this.random() > 0.72) return null;
+    const rarity = this.floor >= 5 && this.random() > 0.78 ? "Epic" : this.floor >= 3 && this.random() > 0.62 ? "Rare" : this.random() > 0.5 ? "Uncommon" : "Common";
+    const damage = RARITY[rarity].score * 3 + this.floor;
+    return { id: `blade-${rarity.toLowerCase()}-${Date.now()}-${this.randomInt(1000)}`, name: `${rarity} Moonblade`, type: "weapon", rarity, damage, description: `A ${rarity.toLowerCase()} blade that makes every answer-powered adventure hit harder.` };
+  }
+
+  addEquipment(item) { if (!this.save.unlockedEquipment.some((existing) => existing.id === item.id)) this.save.unlockedEquipment.push(item); }
+  addAchievement(name) { if (!this.save.achievements.includes(name)) this.save.achievements.push(name); }
+
+  applyEquipment() {
+    const weapon = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.weapon) || DEFAULT_WEAPON;
+    const armor = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.armor);
+    if (!this.player) return;
+    this.player.damage = 10 + integer(weapon.damage); this.player.maxHp = 100 + integer(armor?.armor); this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+  }
+
+  persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(normalizeSave(this.save))); } catch { /* gameplay continues in memory */ } this.save = normalizeSave(this.save); this.updateHud(); this.renderInventory(); }
+
+  dispatchProgress(progress = getProgress(), leveledUp = false) { window.dispatchEvent(new CustomEvent(XP_EVENT, { detail: { progress, leveledUp } })); }
+
+  updateHud() {
+    if (!this.player) return;
+    this.healthBar.style.width = `${(this.player.hp / this.player.maxHp) * 100}%`; this.healthValue.textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`; this.floorValue.textContent = this.floor; this.coinsValue.textContent = this.save.coins; this.levelValue.textContent = getProgress().level; this.energyBar.style.width = `${this.player.energy}%`; this.potionsValue.textContent = this.save.potions;
+  }
+
+  updateSettingsUI() { this.soundToggle.checked = !this.save.settings.muted; }
+  showHud() { this.hud.hidden = false; this.updateHud(); }
+  hideHud() { this.hud.hidden = true; }
+
+  showOnly(panel) {
+    const panels = { start: this.startPanel, question: this.questionPanel, pause: this.pausePanel, result: this.resultPanel, inventory: this.inventoryPanel, settings: this.settingsPanel };
+    Object.values(panels).forEach((element) => { if (element) element.hidden = true; });
+    this.overlay.hidden = !panel;
+    if (panel && panels[panel]) panels[panel].hidden = false;
+    if (panel === "start") { this.hideHud(); this.save = loadSave(); this.updateSettingsUI(); this.saveNote.textContent = `Highest floor: ${this.save.highestFloor} · ${this.save.coins} coins · saved in this browser`; }
+    if (panel === "inventory") this.renderInventory();
+  }
+
+  setTip(message) { this.tutorialTip.textContent = message; }
+
+  handleKeyDown(event) {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
+    if (event.code === "Escape") { this.togglePause(); return; }
+    if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
+    if (event.code === "Space") this.attack();
+    if (event.code === "KeyE") this.interact();
+    if (event.code === "KeyQ") this.special();
+    if (event.code === "KeyP") this.usePotion();
+    this.keys.add(event.code);
+  }
+
+  handleKeyUp(event) { this.keys.delete(event.code); }
+
+  burst(x, y, color, count) { for (let index = 0; index < count; index += 1) { const angle = Math.random() * Math.PI * 2; const speed = 25 + Math.random() * 115; this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, size: 2 + Math.random() * 3, color, life: 0.35 + Math.random() * 0.5 }); } }
+
+  playSound(frequency, duration) {
+    if (this.save.settings.muted) return;
+    try { this.audioContext ||= new AudioContext(); const oscillator = this.audioContext.createOscillator(); const gain = this.audioContext.createGain(); oscillator.frequency.value = frequency; oscillator.type = "triangle"; gain.gain.setValueAtTime(0.035, this.audioContext.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, this.audioContext.currentTime + duration); oscillator.connect(gain).connect(this.audioContext.destination); oscillator.start(); oscillator.stop(this.audioContext.currentTime + duration); } catch { /* audio is optional */ }
+  }
+
+  theme() { return THEMES[(this.floor - 1) % THEMES.length]; }
+
+  drawMenuBackdrop() {
+    const { ctx } = this; const theme = THEMES[0]; ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); const gradient = ctx.createLinearGradient(0, 0, this.canvas.width, this.canvas.height); gradient.addColorStop(0, "#1e3158"); gradient.addColorStop(1, "#46386c"); ctx.fillStyle = gradient; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); for (let x = 0; x < this.canvas.width; x += TILE) for (let y = 0; y < this.canvas.height; y += TILE) { ctx.fillStyle = (x / TILE + y / TILE) % 2 ? "#304363" : "#34496c"; ctx.fillRect(x, y, TILE - 1, TILE - 1); } ctx.fillStyle = "#ffd45e"; ctx.beginPath(); ctx.arc(250, 205, 26, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#d8e7fa"; ctx.beginPath(); ctx.arc(630, 260, 36, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = theme.edge; ctx.fillRect(0, 0, this.canvas.width, 12); ctx.fillRect(0, this.canvas.height - 12, this.canvas.width, 12);
+  }
+
+  draw() {
+    if (!this.player || !this.world.length) { this.drawMenuBackdrop(); return; }
+    const { ctx } = this; const theme = this.theme(); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); ctx.save(); const shakeX = this.shake ? (Math.random() - 0.5) * this.shake * 18 : 0; const shakeY = this.shake ? (Math.random() - 0.5) * this.shake * 18 : 0; ctx.translate(-this.camera.x + shakeX, -this.camera.y + shakeY); this.drawWorld(theme); ctx.restore();
+  }
+
+  drawWorld(theme) {
+    const { ctx } = this; ctx.fillStyle = theme.wall; ctx.fillRect(0, 0, WORLD_COLS * TILE, WORLD_ROWS * TILE);
+    const left = Math.max(0, Math.floor(this.camera.x / TILE) - 1); const right = Math.min(WORLD_COLS, Math.ceil((this.camera.x + this.canvas.width) / TILE) + 1); const top = Math.max(0, Math.floor(this.camera.y / TILE) - 1); const bottom = Math.min(WORLD_ROWS, Math.ceil((this.camera.y + this.canvas.height) / TILE) + 1);
+    for (let y = top; y < bottom; y += 1) for (let x = left; x < right; x += 1) { if (this.world[y][x] === 0) { ctx.fillStyle = (x + y) % 2 ? theme.tile : theme.tileAlt; ctx.fillRect(x * TILE, y * TILE, TILE - 1, TILE - 1); ctx.fillStyle = "rgba(255,255,255,0.04)"; ctx.fillRect(x * TILE + 4, y * TILE + 4, TILE - 9, 2); } else { ctx.fillStyle = theme.wall; ctx.fillRect(x * TILE, y * TILE, TILE, TILE); ctx.fillStyle = theme.edge; ctx.fillRect(x * TILE + 2, y * TILE + 2, TILE - 4, 3); ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(x * TILE + 2, y * TILE + TILE - 7, TILE - 4, 5); } }
+    this.drawTorches(theme); this.drawExit(theme); this.chests.forEach((chest) => this.drawChest(chest, theme)); this.shrines.forEach((shrine) => this.drawShrine(shrine, theme)); this.loot.forEach((item) => this.drawLoot(item, theme)); this.telegraphs.forEach((item) => this.drawTelegraph(item)); this.projectiles.forEach((item) => this.drawProjectile(item)); this.enemies.forEach((enemy) => this.drawEnemy(enemy)); this.drawPlayer(); this.particles.forEach((particle) => { this.ctx.globalAlpha = clamp(particle.life * 2, 0, 1); this.ctx.fillStyle = particle.color; this.ctx.beginPath(); this.ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2); this.ctx.fill(); this.ctx.globalAlpha = 1; }); this.floaters.forEach((floater) => { this.ctx.globalAlpha = clamp(floater.life * 2, 0, 1); this.ctx.fillStyle = floater.color; this.ctx.font = "900 14px Trebuchet MS"; this.ctx.textAlign = "center"; this.ctx.fillText(floater.text, floater.x, floater.y); this.ctx.globalAlpha = 1; });
+  }
+
+  drawTorches(theme) { for (const room of this.rooms) { const points = [{ x: room.x * TILE + 18, y: room.y * TILE + 20 }, { x: (room.x + room.width - 1) * TILE + 30, y: room.y * TILE + 20 }]; points.forEach((point) => { this.ctx.fillStyle = "#4a2e35"; this.ctx.fillRect(point.x - 3, point.y, 6, 21); this.ctx.fillStyle = theme.accent; this.ctx.shadowColor = theme.glow; this.ctx.shadowBlur = 16; this.ctx.beginPath(); this.ctx.arc(point.x, point.y - 3, 6, 0, Math.PI * 2); this.ctx.fill(); this.ctx.shadowBlur = 0; }); } }
+  drawChest(chest, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(chest.x, chest.y); ctx.fillStyle = chest.opened ? "#765f59" : "#b56d36"; ctx.fillRect(-18, -12, 36, 25); ctx.fillStyle = chest.opened ? "#574952" : theme.accent; ctx.fillRect(-20, -15, 40, 9); ctx.fillStyle = "#fff0a5"; ctx.fillRect(-3, -4, 6, 8); ctx.restore(); }
+  drawShrine(shrine, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(shrine.x, shrine.y); ctx.globalAlpha = shrine.used ? 0.4 : 1; ctx.fillStyle = theme.glow; ctx.shadowColor = theme.glow; ctx.shadowBlur = 19; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(18, 9); ctx.lineTo(0, 22); ctx.lineTo(-18, 9); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+  drawExit(theme) { const ctx = this.ctx; const pulse = 1 + Math.sin(performance.now() / 280) * 0.08; ctx.save(); ctx.translate(this.exit.x, this.exit.y); ctx.scale(pulse, pulse); ctx.strokeStyle = theme.glow; ctx.lineWidth = 5; ctx.shadowColor = theme.glow; ctx.shadowBlur = 20; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = "rgba(128,200,255,0.22)"; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(item.x, item.y); ctx.fillStyle = item.type === "coin" ? "#ffd45e" : "#f08ac1"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; ctx.restore(); }
+  drawTelegraph(item) { const ctx = this.ctx; ctx.globalAlpha = 0.3 + Math.sin(item.life * 18) * 0.13; ctx.fillStyle = "#ff6c7e"; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffb1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius * (1.1 - item.life * 0.1), 0, Math.PI * 2); ctx.stroke(); }
+  drawProjectile(item) { const ctx = this.ctx; ctx.fillStyle = item.color; ctx.shadowColor = item.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+
+  drawEnemy(enemy) {
+    if (enemy.dead) return; const ctx = this.ctx; const data = enemy.boss ? { color: "#8d6873", accent: "#f0c071" } : ENEMY_DATA[enemy.type]; ctx.save(); ctx.translate(enemy.x, enemy.y); if (enemy.hitFlash > 0) ctx.globalAlpha = 0.55; if (enemy.boss) { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = data.accent; ctx.fillRect(-26, -13, 52, 13); ctx.fillStyle = "#1f2639"; ctx.fillRect(-18, -4, 11, 7); ctx.fillRect(7, -4, 11, 7); ctx.fillStyle = "#625364"; ctx.fillRect(-34, 22, 20, 10); ctx.fillRect(14, 22, 20, 10); } else if (enemy.type === "slime") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, 3, 18, Math.PI, 0); ctx.lineTo(15, 17); ctx.quadraticCurveTo(0, 25, -15, 17); ctx.closePath(); ctx.fill(); ctx.fillStyle = "#20344f"; ctx.fillRect(-8, 0, 4, 5); ctx.fillRect(4, 0, 4, 5); } else if (enemy.type === "skeleton") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, -7, 13, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = data.accent; ctx.fillRect(-12, 8, 24, 19); ctx.fillStyle = "#23324b"; ctx.fillRect(-7, -9, 4, 7); ctx.fillRect(4, -9, 4, 7); ctx.strokeStyle = "#71869b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-7, 15); ctx.lineTo(7, 15); ctx.stroke(); } else if (enemy.type === "goblin") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.moveTo(-17, -9); ctx.lineTo(-25, -22); ctx.lineTo(-6, -15); ctx.lineTo(0, -21); ctx.lineTo(6, -15); ctx.lineTo(25, -22); ctx.lineTo(17, -9); ctx.lineTo(15, 18); ctx.lineTo(-15, 18); ctx.closePath(); ctx.fill(); ctx.fillStyle = data.accent; ctx.beginPath(); ctx.arc(-6, -1, 3, 0, Math.PI * 2); ctx.arc(7, -1, 3, 0, Math.PI * 2); ctx.fill(); } else { ctx.fillStyle = data.color; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(17, 0); ctx.lineTo(0, 22); ctx.lineTo(-17, 0); ctx.closePath(); ctx.fill(); ctx.fillStyle = data.accent; ctx.beginPath(); ctx.arc(0, -2, 5, 0, Math.PI * 2); ctx.fill(); } ctx.restore();
+    const width = enemy.boss ? 78 : 42; ctx.fillStyle = "rgba(12,18,31,0.75)"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width, 5); ctx.fillStyle = enemy.boss ? "#ff967b" : "#73e19a"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width * clamp(enemy.hp / enemy.maxHp, 0, 1), 5); if (enemy.boss) { ctx.fillStyle = "#fff1c2"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(enemy.name, enemy.x, enemy.y - enemy.radius - 24); }
+  }
+
+  drawPlayer() { const ctx = this.ctx; const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0; if (blink) return; ctx.save(); ctx.translate(this.player.x, this.player.y); ctx.rotate(this.player.lastDirection); ctx.fillStyle = "#4b86ef"; ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#83c9ff"; ctx.beginPath(); ctx.arc(0, -7, 12, Math.PI, 0); ctx.fill(); ctx.fillStyle = "#203a62"; ctx.fillRect(-8, -4, 4, 5); ctx.fillRect(4, -4, 4, 5); ctx.fillStyle = "#ffd45e"; ctx.fillRect(-14, 13, 28, 5); if (this.player.attackTimer > 0) { ctx.strokeStyle = "#ffe16b"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.beginPath(); ctx.arc(30, 0, 42, -0.9, 0.9); ctx.stroke(); } else { ctx.strokeStyle = "#e8f2ff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(33, 0); ctx.stroke(); } ctx.restore(); }
+}

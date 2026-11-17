@@ -77,7 +77,7 @@
               <div class="mode-card-top"><span class="mode-label">QUEST</span><span class="difficulty">★ ★ ☆</span></div>
               <div class="mode-illustration"><div class="spark spark-a">✦</div><div class="dungeon-door"><span></span><i></i></div><div class="mini-hero mini-purple"><b></b><i></i></div></div>
               <div class="mode-card-copy"><h3>Dungeon Quest</h3><p>Answer to unlock spells and explore the next room.</p></div>
-              <button class="mode-button" type="button" data-game-style="Challenge mode">Play this mode <span>→</span></button>
+              <button class="mode-button" type="button" data-launch-dungeon>Play this mode <span>→</span></button>
             </article>
             <article class="mode-card mode-defense">
               <div class="mode-card-top"><span class="mode-label">STRATEGY</span><span class="difficulty">★ ★ ★</span></div>
@@ -145,6 +145,69 @@
           <div class="encouragement-note"><span aria-hidden="true">✦</span><span><strong>You’re in the right place.</strong> Try your best — every answer is a clue for what to review next.</span></div>
           <div id="questions-list" class="questions-list"></div>
           <div class="results-footer"><span>Nice work. Take a small break when you finish.</span><button type="button" class="secondary-button" id="new-game-button">Make another game <span aria-hidden="true">↗</span></button></div>
+        </section>
+
+        <section class="dungeon-shell" id="dungeon-section" hidden aria-labelledby="dungeon-title">
+          <div class="dungeon-heading">
+            <div>
+              <span class="section-kicker">QUIBLY ARCADE / RPG QUEST</span>
+              <h2 id="dungeon-title">Dungeon Quest</h2>
+              <p>Explore, fight, and answer questions from your own study set to unlock the dungeon.</p>
+            </div>
+            <button class="dungeon-back-button" id="dungeon-back-button" type="button">← Back to arcade</button>
+          </div>
+
+          <div class="dungeon-stage" id="dungeon-stage">
+            <canvas id="dungeon-canvas" width="960" height="540" aria-label="Dungeon Quest game board" tabindex="0"></canvas>
+            <div class="dungeon-hud" id="dungeon-hud" hidden>
+              <div class="dungeon-hud-left">
+                <div class="dungeon-stat-block health-stat"><span class="hud-label">HERO HP</span><div class="hud-bar"><i id="dungeon-health-bar"></i></div><strong id="dungeon-health-value">100 / 100</strong></div>
+                <div class="dungeon-stat-block"><span class="hud-label">LEVEL</span><strong id="dungeon-level-value">1</strong></div>
+              </div>
+              <div class="dungeon-floor-badge"><span>FLOOR</span><strong id="dungeon-floor-value">1</strong></div>
+              <div class="dungeon-hud-right">
+                <div class="dungeon-coin-count"><span aria-hidden="true">●</span><strong id="dungeon-coins-value">0</strong></div>
+                <button class="hud-button" id="dungeon-inventory-button" type="button">Inventory</button>
+                <button class="hud-button" id="dungeon-pause-button" type="button">Pause</button>
+              </div>
+              <div class="dungeon-bottom-hud"><div><span class="hud-label">SPACE</span><strong>Sword slash</strong></div><div><span class="hud-label">Q</span><strong>Study spell</strong><i class="ability-meter"><b id="dungeon-energy-bar"></b></i></div><div><span class="hud-label">E</span><strong>Interact</strong></div><div class="potion-hud"><span class="hud-label">POTION</span><strong id="dungeon-potions-value">0</strong><button id="dungeon-potion-button" type="button" aria-label="Drink health potion">+</button></div></div>
+            </div>
+            <div class="dungeon-overlay" id="dungeon-overlay">
+              <div class="dungeon-panel dungeon-start-panel" id="dungeon-start-panel">
+                <div class="quest-emblem">✦</div>
+                <span class="section-kicker">A NEW ADVENTURE</span>
+                <h3>Enter the dungeon</h3>
+                <p>Use your notes to unlock treasure, power your spell, and earn +10 Quibly XP for every correct answer.</p>
+                <label class="dungeon-select-label" for="dungeon-study-set">Choose a study set</label>
+                <select id="dungeon-study-set" class="dungeon-select"></select>
+                <div class="dungeon-start-actions"><button class="primary-button dungeon-start-button" id="dungeon-start-button" type="button"><span>Start quest</span><span class="button-arrow">▶</span></button><button class="text-button dungeon-tutorial-button" id="dungeon-tutorial-button" type="button">How to play</button></div>
+                <p class="dungeon-save-note" id="dungeon-save-note">Your dungeon progress is saved in this browser.</p>
+              </div>
+              <div class="dungeon-panel dungeon-question-panel" id="dungeon-question-panel" hidden>
+                <span class="section-kicker" id="dungeon-question-context">STUDY CHEST</span>
+                <h3 id="dungeon-question-title">Answer to unlock the treasure</h3>
+                <p class="dungeon-question-text" id="dungeon-question-text"></p>
+                <div class="dungeon-options" id="dungeon-options"></div>
+                <p class="dungeon-question-feedback" id="dungeon-question-feedback" aria-live="polite"></p>
+                <button class="primary-button dungeon-continue-button" id="dungeon-question-continue" type="button" hidden><span>Continue quest</span><span>→</span></button>
+              </div>
+              <div class="dungeon-panel dungeon-pause-panel" id="dungeon-pause-panel" hidden>
+                <div class="quest-emblem">Ⅱ</div><span class="section-kicker">QUEST PAUSED</span><h3>Catch your breath.</h3><p>The dungeon waits for you. Your current run is safe until you leave.</p><button class="primary-button" id="dungeon-resume-button" type="button"><span>Resume quest</span><span>▶</span></button><button class="text-button dungeon-settings-button" id="dungeon-settings-button" type="button">Settings</button><button class="text-button dungeon-quit-button" id="dungeon-quit-button" type="button">Quit to dungeon menu</button>
+              </div>
+              <div class="dungeon-panel dungeon-result-panel" id="dungeon-result-panel" hidden>
+                <div class="quest-emblem" id="dungeon-result-emblem">★</div><span class="section-kicker" id="dungeon-result-kicker">QUEST COMPLETE</span><h3 id="dungeon-result-title">A floor conquered!</h3><p id="dungeon-result-copy"></p><div class="dungeon-reward-summary" id="dungeon-reward-summary"></div><button class="primary-button" id="dungeon-result-button" type="button"><span>Keep exploring</span><span>→</span></button>
+              </div>
+              <div class="dungeon-panel dungeon-inventory-panel" id="dungeon-inventory-panel" hidden>
+                <div class="dungeon-panel-top"><div><span class="section-kicker">YOUR LOADOUT</span><h3>Inventory</h3></div><button class="modal-close" id="dungeon-inventory-close" type="button" aria-label="Close inventory">×</button></div>
+                <div class="inventory-stats" id="dungeon-inventory-stats"></div><div class="inventory-list" id="dungeon-inventory-list"></div><div class="achievement-list" id="dungeon-achievement-list"></div>
+              </div>
+              <div class="dungeon-panel dungeon-settings-panel" id="dungeon-settings-panel" hidden>
+                <div class="dungeon-panel-top"><div><span class="section-kicker">QUEST SETTINGS</span><h3>Settings</h3></div><button class="modal-close" id="dungeon-settings-close" type="button" aria-label="Close settings">×</button></div>
+                <label class="setting-row"><span><strong>Sound effects</strong><small>Little hits, chimes, and treasure sounds.</small></span><input id="dungeon-sound-toggle" type="checkbox" /></label><p class="dungeon-controls-copy">Move with WASD or arrow keys · Space to attack · Q for your study spell · E to interact · Esc to pause</p>
+              </div>
+            </div>
+          </div>
+          <div class="dungeon-help-row"><span><b>Tip:</b> Blue portals lead onward. Explore the corners for chests, shrines, and loot.</span><span id="dungeon-tutorial-tip">Move with WASD or the arrow keys.</span></div>
         </section>
       </main>
 
