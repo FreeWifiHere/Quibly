@@ -326,7 +326,9 @@ window.addEventListener("quibly:progress-changed", (event) => {
 
 const dungeonQuest = new DungeonQuest({
   shell: document.querySelector("#dungeon-section"),
+  stage: document.querySelector("#dungeon-stage"),
   canvas: document.querySelector("#dungeon-canvas"),
+  interactPrompt: document.querySelector("#dungeon-interact-prompt"),
   overlay: document.querySelector("#dungeon-overlay"),
   hud: document.querySelector("#dungeon-hud"),
   startPanel: document.querySelector("#dungeon-start-panel"),

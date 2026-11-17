@@ -5,6 +5,7 @@ const SAVE_VERSION = 1;
 const TILE = 48;
 const WORLD_COLS = 32;
 const WORLD_ROWS = 22;
+const CHEST_INTERACTION_RADIUS = 72;
 const XP_EVENT = "quibly:progress-changed";
 
 const RARITY = {
@@ -151,6 +152,7 @@ export class DungeonQuest {
     this.camera = { x: 0, y: 0 };
     this.rngSeed = 1;
     this.tutorialStep = 0;
+    this.nearbyChest = null;
     this.audioContext = null;
     this.bindEvents();
     this.populateStudySets();
@@ -400,6 +402,7 @@ export class DungeonQuest {
     this.updateProjectiles(delta);
     this.updateEffects(delta);
     this.updateCamera(delta);
+    this.updateInteractionPrompt();
     this.updateHud();
   }
 
@@ -463,6 +466,57 @@ export class DungeonQuest {
     const targetY = clamp(this.player.y - this.canvas.height / 2, 0, WORLD_ROWS * TILE - this.canvas.height);
     this.camera.x += (targetX - this.camera.x) * Math.min(1, delta * 7);
     this.camera.y += (targetY - this.camera.y) * Math.min(1, delta * 7);
+  }
+
+  getNearestInteractableChest() {
+    if (!this.player || !Array.isArray(this.chests)) return null;
+    const currentChest = this.nearbyChest;
+    const candidates = this.chests
+      .filter((chest) => {
+        if (chest.opened) return false;
+        const radius = chest === currentChest ? CHEST_INTERACTION_RADIUS + 8 : CHEST_INTERACTION_RADIUS;
+        return distance(chest, this.player) <= radius;
+      })
+      .sort((first, second) => distance(first, this.player) - distance(second, this.player));
+    return candidates[0] || null;
+  }
+
+  hideInteractionPrompt() {
+    this.nearbyChest = null;
+    if (!this.interactPrompt) return;
+    this.interactPrompt.classList.remove("is-visible");
+    this.interactPrompt.setAttribute("aria-hidden", "true");
+  }
+
+  updateInteractionPrompt() {
+    if (this.state !== "playing" || !this.player || !this.interactPrompt || !this.stage) {
+      this.hideInteractionPrompt();
+      return;
+    }
+    const chest = this.getNearestInteractableChest();
+    if (!chest) {
+      this.hideInteractionPrompt();
+      return;
+    }
+
+    this.nearbyChest = chest;
+    this.interactPrompt.setAttribute("aria-hidden", "false");
+    this.interactPrompt.classList.add("is-visible");
+
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const stageRect = this.stage.getBoundingClientRect();
+    const scaleX = canvasRect.width / this.canvas.width;
+    const scaleY = canvasRect.height / this.canvas.height;
+    const anchorX = canvasRect.left - stageRect.left + (chest.x - this.camera.x) * scaleX;
+    const anchorY = canvasRect.top - stageRect.top + (chest.y - this.camera.y - 24) * scaleY;
+    const promptWidth = this.interactPrompt.offsetWidth || 150;
+    const promptHeight = this.interactPrompt.offsetHeight || 28;
+    const minX = promptWidth / 2 + 8;
+    const maxX = stageRect.width - promptWidth / 2 - 8;
+    const minY = promptHeight + 8;
+    const maxY = stageRect.height - 8;
+    this.interactPrompt.style.left = `${clamp(anchorX, minX, maxX)}px`;
+    this.interactPrompt.style.top = `${clamp(anchorY, minY, maxY)}px`;
   }
 
   moveEntity(entity, dx, dy) {
@@ -533,7 +587,7 @@ export class DungeonQuest {
 
   interact() {
     if (this.state !== "playing") return;
-    const chest = this.chests.find((item) => !item.opened && distance(item, this.player) < 64);
+    const chest = this.getNearestInteractableChest();
     if (chest) { this.askQuestion("STUDY CHEST", chest); this.tutorialStep = Math.max(this.tutorialStep, 3); return; }
     const shrine = this.shrines.find((item) => !item.used && distance(item, this.player) < 68);
     if (shrine) { this.askQuestion("ARCANE SHRINE", shrine); return; }
@@ -681,6 +735,7 @@ export class DungeonQuest {
   hideHud() { this.hud.hidden = true; }
 
   showOnly(panel) {
+    this.hideInteractionPrompt();
     const panels = { start: this.startPanel, question: this.questionPanel, pause: this.pausePanel, result: this.resultPanel, inventory: this.inventoryPanel, settings: this.settingsPanel };
     Object.values(panels).forEach((element) => { if (element) element.hidden = true; });
     this.overlay.hidden = !panel;
