@@ -1,7 +1,7 @@
 import { getProgress, getStudySets, recordCorrectAnswer, recordGamePlayed } from "./storage.js";
 
 const SAVE_KEY = "quibly.dungeonQuest.v1";
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 const TILE = 48;
 const WORLD_COLS = 32;
 const WORLD_ROWS = 22;
@@ -33,6 +33,8 @@ const DEFAULT_SAVE = {
   unlockedEquipment: [DEFAULT_WEAPON],
   equipped: { weapon: DEFAULT_WEAPON.id, armor: null },
   achievements: [],
+  clearedRooms: [],
+  upgrades: {},
   settings: { muted: false },
   tutorialComplete: false,
 };
@@ -48,6 +50,14 @@ const THEMES = [
   { floor: "#27385b", tile: "#34476b", tileAlt: "#304264", wall: "#17243f", edge: "#52688e", glow: "#80c8ff", accent: "#ffd267" },
   { floor: "#3c345d", tile: "#50436f", tileAlt: "#483d69", wall: "#282242", edge: "#7666a1", glow: "#d48bff", accent: "#ffb36a" },
   { floor: "#244e55", tile: "#32636a", tileAlt: "#2e5a64", wall: "#183b45", edge: "#5e9392", glow: "#76e6d0", accent: "#ffde73" },
+];
+
+const ROOM_TEMPLATES = [
+  { title: "Moonlit Entry", objective: "Defeat two training slimes and open the study chest.", width: 16, height: 9, requiredChest: true, waves: [["slime", "slime"]], obstacles: "pillars" },
+  { title: "Lantern Hall", objective: "Clear the combat arena to unlock the exit.", width: 19, height: 10, requiredChest: false, waves: [["slime", "slime", "slime"], ["skeleton"]], obstacles: "lanterns" },
+  { title: "Mossbound Gallery", objective: "Defeat mixed enemies and claim the study reward.", width: 21, height: 11, requiredChest: true, waves: [["skeleton", "goblin"], ["slime", "skeleton", "goblin"]], obstacles: "cross" },
+  { title: "Ember Gauntlet", objective: "Survive every enemy wave and reach the healing shrine.", width: 23, height: 12, requiredChest: false, waves: [["slime", "slime", "goblin"], ["skeleton", "goblin"], ["mage"]], obstacles: "cover" },
+  { title: "Guardian's Vault", objective: "Defeat the Stone Guardian to open the next stage.", width: 25, height: 14, requiredChest: true, waves: [["skeleton", "goblin"], ["boss"]], obstacles: "boss" },
 ];
 
 const MOVEMENT_CODES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS"]);
@@ -85,6 +95,8 @@ function normalizeSave(value) {
     })),
     equipped: { weapon: String(equipped.weapon || DEFAULT_WEAPON.id), armor: equipped.armor ? String(equipped.armor) : null },
     achievements: Array.isArray(value.achievements) ? [...new Set(value.achievements.map(String))] : [],
+    clearedRooms: Array.isArray(value.clearedRooms) ? [...new Set(value.clearedRooms.map((room) => integer(room)).filter((room) => room > 0))] : [],
+    upgrades: value.upgrades && typeof value.upgrades === "object" ? { ...value.upgrades } : {},
     settings: { muted: Boolean(value.settings?.muted) },
     tutorialComplete: Boolean(value.tutorialComplete),
   };
@@ -139,9 +151,24 @@ export class DungeonQuest {
     this.questionSession = null;
     this.pendingResultAction = null;
     this.floor = 1;
+    this.transition = null;
     this.level = 1;
     this.world = [];
     this.rooms = [];
+    this.activeRoom = null;
+    this.roomSpec = null;
+    this.roomWaves = [];
+    this.currentWave = 0;
+    this.waveDelay = 0;
+    this.roomCleared = false;
+    this.roomReward = 0;
+    this.roomClearFlash = 0;
+    this.requiredChestHinted = false;
+    this.obstacles = [];
+    this.spawnPoints = [];
+    this.hazards = [];
+    this.entrance = null;
+    this.transition = null;
     this.enemies = [];
     this.projectiles = [];
     this.loot = [];
@@ -153,6 +180,7 @@ export class DungeonQuest {
     this.rngSeed = 1;
     this.tutorialStep = 0;
     this.nearbyChest = null;
+    this.nearbyInteraction = null;
     this.audioContext = null;
     this.bindEvents();
     this.populateStudySets();
@@ -177,6 +205,7 @@ export class DungeonQuest {
     });
     this.canvas.addEventListener("mouseleave", () => { this.mouseDown = false; });
     this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    this.interactPrompt?.addEventListener("click", () => { if (this.state === "playing") this.interact(); });
     this.startButton.addEventListener("click", () => this.startQuest());
     this.tutorialButton.addEventListener("click", () => this.showTutorial());
     this.pauseButton.addEventListener("click", () => this.togglePause());
@@ -263,7 +292,7 @@ export class DungeonQuest {
     this.showOnly(null);
     this.showHud();
     this.canvas.focus();
-    this.setTip(this.save.tutorialComplete ? "Explore the rooms. Press E near glowing objects." : "Tutorial: move with WASD or the arrow keys.");
+    this.setTip(this.save.tutorialComplete ? "Clear each room, then press E at the blue exit." : "Room 1 tutorial: move with WASD or the arrow keys.");
     this.playSound(420, 0.08);
     if (!this.animationFrame) {
       this.lastTime = performance.now();
@@ -278,61 +307,78 @@ export class DungeonQuest {
   generateFloor() {
     this.rngSeed = Math.floor(Math.random() * 100000) + this.floor * 17;
     this.world = Array.from({ length: WORLD_ROWS }, () => Array(WORLD_COLS).fill(1));
-    this.rooms = [];
-    const roomCount = 7 + Math.min(3, Math.floor(this.floor / 2));
-    for (let attempt = 0; this.rooms.length < roomCount && attempt < 80; attempt += 1) {
-      const width = 5 + this.randomInt(4);
-      const height = 4 + this.randomInt(3);
-      const x = 1 + this.randomInt(WORLD_COLS - width - 2);
-      const y = 1 + this.randomInt(WORLD_ROWS - height - 2);
-      const room = { x, y, width, height, cx: x + width / 2, cy: y + height / 2 };
-      if (this.rooms.some((other) => room.x < other.x + other.width + 1 && room.x + room.width + 1 > other.x && room.y < other.y + other.height + 1 && room.y + room.height + 1 > other.y)) continue;
-      this.rooms.push(room);
-      this.carveRoom(room);
-      if (this.rooms.length > 1) this.carveCorridor(this.rooms[this.rooms.length - 2], room);
-    }
-    if (this.rooms.length < 2) {
-      this.rooms = [{ x: 2, y: 2, width: 8, height: 6, cx: 6, cy: 5 }, { x: 21, y: 13, width: 8, height: 6, cx: 25, cy: 16 }];
-      this.carveRoom(this.rooms[0]); this.carveRoom(this.rooms[1]); this.carveCorridor(this.rooms[0], this.rooms[1]);
-    }
-    const startRoom = this.rooms[0];
-    const exitRoom = this.rooms[this.rooms.length - 1];
-    this.player = { x: startRoom.cx * TILE, y: startRoom.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
-    this.exit = { x: exitRoom.cx * TILE, y: exitRoom.cy * TILE, active: true };
-    this.chests = this.rooms.slice(1, Math.min(this.rooms.length, 4)).map((room, index) => ({ x: room.cx * TILE, y: room.cy * TILE, opened: false, index }));
-    this.shrines = this.rooms.slice(3, 5).map((room, index) => ({ x: room.cx * TILE + 10, y: room.cy * TILE - 10, used: false, index }));
+    const template = ROOM_TEMPLATES[(this.floor - 1) % ROOM_TEMPLATES.length];
+    const difficultyStage = Math.floor((this.floor - 1) / ROOM_TEMPLATES.length);
+    const width = Math.min(27, template.width + difficultyStage * 2);
+    const height = Math.min(17, template.height + difficultyStage);
+    const room = { x: Math.floor((WORLD_COLS - width) / 2), y: Math.floor((WORLD_ROWS - height) / 2), width, height, cx: (WORLD_COLS - width) / 2 + width / 2, cy: (WORLD_ROWS - height) / 2 + height / 2 };
+    this.rooms = [room];
+    this.activeRoom = room;
+    this.roomSpec = { ...template, width, height, difficultyStage };
+    this.carveRoom(room);
+    this.obstacles = this.buildRoomObstacles(room, template.obstacles);
+    this.spawnPoints = this.buildSpawnPoints(room);
+    this.hazards = this.buildHazards(room);
+    this.entrance = { x: (room.x + 1) * TILE, y: room.cy * TILE };
+    this.exit = { x: (room.x + room.width - 1) * TILE, y: room.cy * TILE, active: true, unlocked: false };
+    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    const studyChest = { x: (room.x + room.width - 4) * TILE, y: (room.y + 2) * TILE, opened: false, index: 0, required: Boolean(template.requiredChest) };
+    this.chests = [studyChest];
+    if (this.floor >= 3 && this.floor % 5 !== 0) this.chests.push({ x: (room.x + 3) * TILE, y: (room.y + room.height - 3) * TILE, opened: false, index: 1, required: false });
+    this.shrines = this.floor >= 4 ? [{ x: (room.x + 3) * TILE, y: room.cy * TILE, used: false, index: 0 }] : [];
     this.enemies = [];
     this.projectiles = [];
     this.loot = [];
     this.particles = [];
     this.floaters = [];
     this.telegraphs = [];
-    const enemyCount = 3 + this.floor * 2;
-    for (let index = 0; index < enemyCount; index += 1) {
-      const room = this.rooms[1 + this.randomInt(Math.max(1, this.rooms.length - 1))];
-      const types = this.floor >= 3 ? ["slime", "skeleton", "goblin", "mage"] : ["slime", "skeleton", "goblin"];
-      this.spawnEnemy(types[this.randomInt(types.length)], room);
-    }
-    if (this.floor % 5 === 0) {
-      this.spawnBoss(exitRoom);
-      this.setTip("The Stone Guardian guards this floor. Watch for its telegraphed attacks.");
-    }
+    this.roomWaves = this.buildRoomWaves(template, difficultyStage);
+    this.currentWave = 0;
+    this.waveDelay = 0;
+    this.roomCleared = false;
+    this.roomReward = 14 + this.floor * 6;
+    this.requiredChestHinted = false;
+    this.nearbyChest = null;
+    this.nearbyInteraction = null;
+    this.spawnRoomWave();
     this.applyEquipment();
     this.updateHud();
-    this.camera.x = clamp(this.player.x - this.canvas.width / 2, 0, WORLD_COLS * TILE - this.canvas.width);
-    this.camera.y = clamp(this.player.y - this.canvas.height / 2, 0, WORLD_ROWS * TILE - this.canvas.height);
+    this.camera.x = this.roomPixelWidth() <= this.canvas.width ? this.activeRoom.cx * TILE - this.canvas.width / 2 : clamp(this.player.x - this.canvas.width / 2, this.activeRoom.x * TILE, (this.activeRoom.x + this.activeRoom.width) * TILE - this.canvas.width);
+    this.camera.y = this.roomPixelHeight() <= this.canvas.height ? this.activeRoom.cy * TILE - this.canvas.height / 2 : clamp(this.player.y - this.canvas.height / 2, this.activeRoom.y * TILE, (this.activeRoom.y + this.activeRoom.height) * TILE - this.canvas.height);
+    this.setTip(this.floor % 5 === 0 ? "The Stone Guardian awaits. Watch for telegraphed attacks." : `Room ${this.floor}: ${this.roomSpec.objective}`);
     this.persist();
+  }
+
+  buildRoomObstacles(room, pattern) {
+    const spots = {
+      pillars: [[5, 3, 1, 1], [10, 3, 1, 1], [5, 6, 1, 1], [10, 6, 1, 1]],
+      lanterns: [[5, 3, 1, 2], [13, 3, 1, 2], [5, 7, 1, 1], [13, 7, 1, 1]],
+      cross: [[Math.floor(room.width / 2) - 1, 3, 2, 1], [Math.floor(room.width / 2) - 1, room.height - 4, 2, 1], [5, Math.floor(room.height / 2) - 1, 1, 2], [room.width - 6, Math.floor(room.height / 2) - 1, 1, 2]],
+      cover: [[5, 3, 2, 1], [room.width - 7, 3, 2, 1], [5, room.height - 4, 2, 1], [room.width - 7, room.height - 4, 2, 1], [Math.floor(room.width / 2) - 1, Math.floor(room.height / 2) - 1, 2, 2]],
+      boss: [[5, 3, 2, 1], [room.width - 7, 3, 2, 1], [5, room.height - 4, 2, 1], [room.width - 7, room.height - 4, 2, 1]],
+    }[pattern] || [];
+    return spots.map(([x, y, width, height]) => ({ x: (room.x + x) * TILE, y: (room.y + y) * TILE, width: width * TILE - 8, height: height * TILE - 8 }));
+  }
+
+  buildSpawnPoints(room) {
+    const points = [[4, 3], [room.width - 5, 3], [4, room.height - 4], [room.width - 5, room.height - 4], [Math.floor(room.width / 2), 3], [Math.floor(room.width / 2), room.height - 3]];
+    return points.map(([x, y]) => ({ x: (room.x + x) * TILE, y: (room.y + y) * TILE })).filter((point) => this.isWalkable(point.x, point.y, 18));
+  }
+
+  buildHazards(room) {
+    if (this.floor < 4 || this.floor % 5 === 0) return [];
+    const points = [[Math.floor(room.width / 2), 3], [Math.floor(room.width / 2), room.height - 3]];
+    return points.map(([x, y]) => ({ x: (room.x + x) * TILE, y: (room.y + y) * TILE, radius: 25, damage: 8 + Math.floor(this.floor / 2), cooldown: 0 })).filter((hazard) => this.isWalkable(hazard.x, hazard.y, hazard.radius));
+  }
+
+  buildRoomWaves(template, difficultyStage) {
+    const waves = template.waves.map((types) => [...types]);
+    if (difficultyStage > 0 && this.floor % 5 !== 0) waves.push(this.floor >= 8 ? ["mage", "goblin"] : ["skeleton", "slime"]);
+    return waves;
   }
 
   carveRoom(room) {
     for (let y = Math.floor(room.y); y < room.y + room.height; y += 1) for (let x = Math.floor(room.x); x < room.x + room.width; x += 1) this.world[y][x] = 0;
-  }
-
-  carveCorridor(from, to) {
-    let x = Math.floor(from.cx); let y = Math.floor(from.cy); const targetX = Math.floor(to.cx); const targetY = Math.floor(to.cy);
-    while (x !== targetX) { this.world[y][x] = 0; x += x < targetX ? 1 : -1; }
-    while (y !== targetY) { this.world[y][x] = 0; y += y < targetY ? 1 : -1; }
-    this.world[y][x] = 0;
   }
 
   random() {
@@ -342,22 +388,43 @@ export class DungeonQuest {
 
   randomInt(max) { return Math.floor(this.random() * Math.max(1, max)); }
 
-  spawnEnemy(type, room) {
+  spawnEnemy(type, room, spawnPoint) {
     const data = ENEMY_DATA[type];
-    const enemy = { id: `${type}-${Math.random()}`, type, name: data.name, x: (room.x + 1 + this.randomInt(Math.max(1, room.width - 2))) * TILE, y: (room.y + 1 + this.randomInt(Math.max(1, room.height - 2))) * TILE, radius: data.radius, maxHp: data.hp + Math.max(0, this.floor - 1) * 7, hp: data.hp + Math.max(0, this.floor - 1) * 7, speed: data.speed + Math.min(22, this.floor * 2), damage: data.damage + Math.floor(this.floor / 3), cooldown: this.random(), hitFlash: 0, dead: false, phase: this.random() * 5, dash: 0 };
-    if (distance(enemy, this.player) < 170) { enemy.x += 160; enemy.y += 80; }
+    const fallback = this.spawnPoints[this.enemies.length % Math.max(1, this.spawnPoints.length)] || { x: room.cx * TILE, y: room.cy * TILE };
+    const point = spawnPoint || fallback;
+    const difficulty = Math.max(0, this.floor - 1) * 7;
+    const enemy = { id: `${type}-${Math.random()}`, type, name: data.name, x: point.x, y: point.y, radius: data.radius, maxHp: data.hp + difficulty, hp: data.hp + difficulty, speed: data.speed + Math.min(32, this.floor * 2), damage: data.damage + Math.floor(this.floor / 3), cooldown: this.random(), hitFlash: 0, dead: false, phase: this.random() * 5, dash: 0 };
+    if (distance(enemy, this.player) < 170) {
+      const alternate = this.spawnPoints.find((candidate) => distance(candidate, this.player) > 190 && !this.obstacles.some((obstacle) => this.pointInsideObstacle(candidate.x, candidate.y, 18, obstacle)));
+      if (alternate) { enemy.x = alternate.x; enemy.y = alternate.y; }
+    }
     this.enemies.push(enemy);
   }
 
-  spawnBoss(room) {
+  spawnBoss(room, spawnPoint) {
     const hp = 420 + this.floor * 24;
-    this.enemies.push({ id: "stone-guardian", type: "boss", name: "The Stone Guardian", x: room.cx * TILE, y: room.cy * TILE, radius: 32, maxHp: hp, hp, speed: 40, damage: 20 + this.floor, cooldown: 1.3, hitFlash: 0, phase: 0, dead: false, dash: 0, boss: true });
+    const point = spawnPoint || { x: room.cx * TILE, y: room.cy * TILE };
+    this.enemies.push({ id: `stone-guardian-${this.floor}`, type: "boss", name: "The Stone Guardian", x: point.x, y: point.y, radius: 32, maxHp: hp, hp, speed: 40 + Math.min(18, this.floor), damage: 20 + this.floor, cooldown: 1.3, hitFlash: 0, phase: 0, dead: false, dash: 0, boss: true });
+  }
+
+  spawnRoomWave() {
+    const wave = this.roomWaves[this.currentWave];
+    if (!wave) return;
+    this.currentWave += 1;
+    const spawnPoints = [...this.spawnPoints].sort(() => this.random() - 0.5);
+    wave.forEach((type, index) => {
+      if (type === "boss") this.spawnBoss(this.activeRoom, { x: this.activeRoom.cx * TILE, y: this.activeRoom.cy * TILE });
+      else this.spawnEnemy(type, this.activeRoom, spawnPoints[index % Math.max(1, spawnPoints.length)]);
+    });
+    this.burst(this.activeRoom.cx * TILE, this.activeRoom.cy * TILE, this.theme().glow, 14);
+    this.setTip(`Wave ${this.currentWave} begins: ${wave.map((type) => type === "boss" ? "Stone Guardian" : ENEMY_DATA[type].name).join(", ")}.`);
   }
 
   loop(time) {
     const delta = Math.min(0.033, (time - this.lastTime) / 1000 || 0);
     this.lastTime = time;
     if (this.state === "playing") this.update(delta);
+    if (this.state === "transitioning") this.updateTransition(delta);
     if (this.state !== "menu" || !this.shell.hidden) this.draw();
     this.animationFrame = requestAnimationFrame((nextTime) => this.loop(nextTime));
   }
@@ -405,6 +472,8 @@ export class DungeonQuest {
       if (this.tutorialStep === 0) { this.tutorialStep = 1; this.setTip("Good! Press Space to swing your sword at a nearby monster."); }
     }
     this.updateEnemies(delta);
+    this.updateRoomProgression(delta);
+    this.updateHazards(delta);
     this.updateProjectiles(delta);
     this.updateEffects(delta);
     this.updateCamera(delta);
@@ -451,6 +520,84 @@ export class DungeonQuest {
     this.telegraphs = this.telegraphs.filter((telegraph) => telegraph.life > 0);
   }
 
+  updateRoomProgression(delta) {
+    const livingEnemies = this.enemies.some((enemy) => !enemy.dead);
+    if (livingEnemies || this.roomCleared) return;
+    if (this.currentWave < this.roomWaves.length) {
+      if (!this.waveDelay) {
+        this.waveDelay = 0.9;
+        this.setTip(`Wave ${this.currentWave} cleared. Prepare for wave ${this.currentWave + 1}.`);
+      } else if (this.waveDelay <= delta) {
+        this.waveDelay = 0;
+        this.spawnRoomWave();
+      } else this.waveDelay -= delta;
+      return;
+    }
+    const requiredChest = this.chests.find((chest) => chest.required && !chest.opened);
+    if (requiredChest) {
+      if (!this.requiredChestHinted) {
+        this.requiredChestHinted = true;
+        this.setTip("The exit is sealed. Open the glowing study chest to complete the room.");
+      }
+      return;
+    }
+    this.clearRoom();
+  }
+
+  updateHazards(delta) {
+    for (const hazard of this.hazards) {
+      hazard.cooldown = Math.max(0, hazard.cooldown - delta);
+      if (hazard.cooldown <= 0 && distance(hazard, this.player) < hazard.radius + this.player.radius) {
+        hazard.cooldown = 1.1;
+        this.damagePlayer(hazard.damage);
+      }
+    }
+  }
+
+  clearRoom() {
+    if (this.roomCleared) return;
+    this.roomCleared = true;
+    this.exit.unlocked = true;
+    this.exit.active = true;
+    this.roomClearFlash = 2.2;
+    this.save.highestFloor = Math.max(this.save.highestFloor, this.floor + 1);
+    const firstClear = !this.save.clearedRooms.includes(this.floor);
+    if (firstClear) {
+      this.save.clearedRooms.push(this.floor);
+      this.save.coins += this.roomReward;
+      if (this.floor === 1) this.addAchievement("first-room");
+      if (this.floor % 5 === 0) this.addAchievement("guardian");
+    }
+    this.loot.push({ x: this.activeRoom.cx * TILE, y: this.activeRoom.cy * TILE, type: "room-reward", amount: this.roomReward, claimed: false });
+    this.burst(this.exit.x, this.exit.y, "#ffd45e", 30);
+    this.persist();
+    this.setTip(firstClear ? `ROOM ${this.floor} CLEARED! +${this.roomReward} coins. Press E at the blue exit.` : `ROOM ${this.floor} CLEARED! Press E at the blue exit.`);
+    this.playSound(640, 0.16);
+  }
+
+  updateTransition(delta) {
+    if (!this.transition) return;
+    const speed = delta / 0.42;
+    if (this.transition.phase === "out") {
+      this.transition.progress = Math.min(1, this.transition.progress + speed);
+      if (this.transition.progress >= 1) {
+        this.floor = this.transition.targetFloor;
+        this.generateFloor();
+        this.transition.phase = "in";
+        this.transition.progress = 1;
+      }
+      return;
+    }
+    this.transition.progress = Math.max(0, this.transition.progress - speed);
+    if (this.transition.progress <= 0) {
+      this.transition = null;
+      this.state = "playing";
+      this.showOnly(null);
+      this.canvas.focus();
+      this.setTip(`Room ${this.floor} begins. Defeat every wave to unlock the exit.`);
+    }
+  }
+
   updateProjectiles(delta) {
     for (const projectile of this.projectiles) {
       projectile.x += projectile.vx * delta; projectile.y += projectile.vy * delta; projectile.life -= delta;
@@ -461,6 +608,7 @@ export class DungeonQuest {
   }
 
   updateEffects(delta) {
+    this.roomClearFlash = Math.max(0, this.roomClearFlash - delta);
     for (const particle of this.particles) { particle.x += particle.vx * delta; particle.y += particle.vy * delta; particle.vy += 90 * delta; particle.life -= delta; }
     this.particles = this.particles.filter((particle) => particle.life > 0);
     for (const floater of this.floaters) { floater.y -= 24 * delta; floater.life -= delta; }
@@ -468,11 +616,14 @@ export class DungeonQuest {
   }
 
   updateCamera(delta) {
-    const targetX = clamp(this.player.x - this.canvas.width / 2, 0, WORLD_COLS * TILE - this.canvas.width);
-    const targetY = clamp(this.player.y - this.canvas.height / 2, 0, WORLD_ROWS * TILE - this.canvas.height);
+    const targetX = this.roomPixelWidth() <= this.canvas.width ? this.activeRoom.cx * TILE - this.canvas.width / 2 : clamp(this.player.x - this.canvas.width / 2, this.activeRoom.x * TILE, (this.activeRoom.x + this.activeRoom.width) * TILE - this.canvas.width);
+    const targetY = this.roomPixelHeight() <= this.canvas.height ? this.activeRoom.cy * TILE - this.canvas.height / 2 : clamp(this.player.y - this.canvas.height / 2, this.activeRoom.y * TILE, (this.activeRoom.y + this.activeRoom.height) * TILE - this.canvas.height);
     this.camera.x += (targetX - this.camera.x) * Math.min(1, delta * 7);
     this.camera.y += (targetY - this.camera.y) * Math.min(1, delta * 7);
   }
+
+  roomPixelWidth() { return (this.activeRoom?.width || WORLD_COLS) * TILE; }
+  roomPixelHeight() { return (this.activeRoom?.height || WORLD_ROWS) * TILE; }
 
   getNearestInteractableChest() {
     if (!this.player || !Array.isArray(this.chests)) return null;
@@ -487,8 +638,18 @@ export class DungeonQuest {
     return candidates[0] || null;
   }
 
+  getNearestInteraction() {
+    const chest = this.getNearestInteractableChest();
+    if (chest) return { type: "chest", target: chest, label: "to open" };
+    const shrine = this.shrines?.find((item) => !item.used && distance(item, this.player) < 68);
+    if (shrine) return { type: "shrine", target: shrine, label: "to use" };
+    if (this.exit && this.exit.unlocked && distance(this.exit, this.player) < 78) return { type: "exit", target: this.exit, label: "to enter" };
+    return null;
+  }
+
   hideInteractionPrompt() {
     this.nearbyChest = null;
+    this.nearbyInteraction = null;
     if (!this.interactPrompt) return;
     this.interactPrompt.classList.remove("is-visible");
     this.interactPrompt.setAttribute("aria-hidden", "true");
@@ -499,13 +660,16 @@ export class DungeonQuest {
       this.hideInteractionPrompt();
       return;
     }
-    const chest = this.getNearestInteractableChest();
-    if (!chest) {
+    const interaction = this.getNearestInteraction();
+    if (!interaction) {
       this.hideInteractionPrompt();
       return;
     }
 
-    this.nearbyChest = chest;
+    this.nearbyInteraction = interaction;
+    this.nearbyChest = interaction.type === "chest" ? interaction.target : null;
+    this.interactPrompt.querySelector(".interaction-copy").textContent = interaction.label;
+    this.interactPrompt.setAttribute("aria-label", `Press E ${interaction.label}`);
     this.interactPrompt.setAttribute("aria-hidden", "false");
     this.interactPrompt.classList.add("is-visible");
 
@@ -513,8 +677,8 @@ export class DungeonQuest {
     const stageRect = this.stage.getBoundingClientRect();
     const scaleX = canvasRect.width / this.canvas.width;
     const scaleY = canvasRect.height / this.canvas.height;
-    const anchorX = canvasRect.left - stageRect.left + (chest.x - this.camera.x) * scaleX;
-    const anchorY = canvasRect.top - stageRect.top + (chest.y - this.camera.y) * scaleY;
+    const anchorX = canvasRect.left - stageRect.left + (interaction.target.x - this.camera.x) * scaleX;
+    const anchorY = canvasRect.top - stageRect.top + (interaction.target.y - this.camera.y) * scaleY;
     this.interactPrompt.style.left = `${anchorX}px`;
     this.interactPrompt.style.top = `${anchorY}px`;
   }
@@ -532,12 +696,16 @@ export class DungeonQuest {
     if (this.isWalkable(entity.x, entity.y + dy, entity.radius)) entity.y += dy;
   }
 
+  pointInsideObstacle(x, y, radius, obstacle) {
+    return x + radius > obstacle.x && x - radius < obstacle.x + obstacle.width && y + radius > obstacle.y && y - radius < obstacle.y + obstacle.height;
+  }
+
   isWalkable(x, y, radius = 0) {
     const points = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]];
     return points.every(([pointX, pointY]) => {
       const tileX = Math.floor(pointX / TILE); const tileY = Math.floor(pointY / TILE);
-      return tileX >= 0 && tileX < WORLD_COLS && tileY >= 0 && tileY < WORLD_ROWS && this.world[tileY]?.[tileX] === 0;
-    });
+      return tileX >= 0 && tileX < WORLD_COLS && tileY >= 0 && tileY < WORLD_ROWS && this.world[tileY]?.[tileX] === 0 && !this.obstacles.some((obstacle) => this.pointInsideObstacle(pointX, pointY, 0, obstacle));
+    }) && !this.obstacles.some((obstacle) => this.pointInsideObstacle(x, y, radius, obstacle));
   }
 
   attack() {
@@ -595,18 +763,25 @@ export class DungeonQuest {
 
   interact() {
     if (this.state !== "playing") return;
-    const chest = this.getNearestInteractableChest();
-    if (chest) { this.askQuestion("STUDY CHEST", chest); this.tutorialStep = Math.max(this.tutorialStep, 3); return; }
-    const shrine = this.shrines.find((item) => !item.used && distance(item, this.player) < 68);
-    if (shrine) { this.askQuestion("ARCANE SHRINE", shrine); return; }
-    if (distance(this.exit, this.player) < 78) {
-      const bossAlive = this.enemies.some((enemy) => enemy.boss && !enemy.dead);
-      if (bossAlive) { this.setTip("The exit is sealed. Defeat the Stone Guardian first."); return; }
-      this.askQuestion("EXIT PORTAL", this.exit);
-      this.tutorialStep = Math.max(this.tutorialStep, 4);
+    const interaction = this.getNearestInteraction();
+    if (interaction?.type === "chest") { this.askQuestion("STUDY CHEST", interaction.target); this.tutorialStep = Math.max(this.tutorialStep, 3); return; }
+    if (interaction?.type === "shrine") { this.askQuestion("ARCANE SHRINE", interaction.target); return; }
+    if (interaction?.type === "exit") { this.beginRoomTransition(); return; }
+    if (this.exit && distance(this.exit, this.player) < 78 && !this.exit.unlocked) {
+      this.setTip("The exit is sealed. Defeat every wave and finish the room objective first.");
       return;
     }
     this.setTip("Move closer to a chest, shrine, or blue portal to interact.");
+  }
+
+  beginRoomTransition() {
+    if (this.state !== "playing" || !this.exit?.unlocked) return;
+    this.resetGameplayInput();
+    this.hideInteractionPrompt();
+    this.transition = { phase: "out", progress: 0, targetFloor: this.floor + 1 };
+    this.state = "transitioning";
+    this.setTip(`Entering room ${this.floor + 1}...`);
+    this.playSound(440, 0.12);
   }
 
   askQuestion(context, target) {
@@ -663,7 +838,7 @@ export class DungeonQuest {
     if (target.type === "spell") { if (correct) this.castSpell(); }
     else if (target.index !== undefined && this.chests.includes(target)) { if (correct) this.openChest(target); }
     else if (target.index !== undefined && this.shrines.includes(target)) { if (correct) this.useShrine(target); }
-    else if (target === this.exit) { if (correct) this.completeFloor(); }
+    else if (target === this.exit) { if (correct) this.beginRoomTransition(); }
     this.questionSession = null;
     if (this.state === "question") { this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
   }
@@ -680,15 +855,12 @@ export class DungeonQuest {
     shrine.used = true; this.player.hp = Math.min(this.player.maxHp, this.player.hp + 28); this.player.energy = 100; this.burst(shrine.x, shrine.y, "#b884ff", 26); this.persist(); this.setTip("The shrine heals you and fully charges your study spell."); this.playSound(520, 0.12);
   }
 
-  completeFloor() {
-    const reward = 20 + this.floor * 10; this.save.coins += reward; this.save.highestFloor = Math.max(this.save.highestFloor, this.floor + 1); if (this.floor === 1) this.addAchievement("first-floor"); if (this.floor % 5 === 0) this.addAchievement("guardian"); this.persist(); const wasBoss = this.floor % 5 === 0; const clearedFloor = this.floor; this.floor += 1; this.pendingResultAction = () => { this.generateFloor(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); this.setTip(`Floor ${this.floor} begins. Stay sharp, hero.`); }; this.showResult(wasBoss ? "The Guardian is defeated!" : `Floor ${clearedFloor} cleared!`, wasBoss ? "You outsmarted the Stone Guardian and claimed a legendary reward." : "The portal hums with the next challenge. Your study streak powers the journey.", `+${reward} coins · highest floor ${this.save.highestFloor}`, wasBoss); }
-
   showResult(title, copy, reward, boss = false) {
     this.state = "result"; this.resultKicker.textContent = boss ? "BOSS DEFEATED" : "QUEST COMPLETE"; this.resultTitle.textContent = title; this.resultCopy.textContent = copy; this.rewardSummary.textContent = reward; this.resultButton.querySelector("span").textContent = "Enter next floor"; this.resultEmblem.textContent = boss ? "★" : "✦"; this.showOnly("result"); this.playSound(boss ? 760 : 530, 0.16);
   }
 
   gameOver() {
-    this.state = "gameover"; this.resultKicker.textContent = "QUEST OVER"; this.resultTitle.textContent = "The dungeon can wait."; this.resultCopy.textContent = "Your run ended, but your Quibly XP and collected rewards are safe. Try again with a new plan."; this.rewardSummary.textContent = `Floor ${this.floor} · ${this.save.coins} coins saved`; this.resultButton.querySelector("span").textContent = "Try the floor again"; this.resultEmblem.textContent = "↻"; this.pendingResultAction = () => { this.generateFloor(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }; this.showOnly("result"); this.playSound(80, 0.18);
+    this.state = "gameover"; this.resultKicker.textContent = "QUEST OVER"; this.resultTitle.textContent = "The dungeon can wait."; this.resultCopy.textContent = "Your run ended, but your Quibly XP and collected rewards are safe. Try again with a new plan."; this.rewardSummary.textContent = `Room ${this.floor} · ${this.save.coins} coins saved`; this.resultButton.querySelector("span").textContent = "Try the room again"; this.resultEmblem.textContent = "↻"; this.pendingResultAction = () => { this.generateFloor(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }; this.showOnly("result"); this.playSound(80, 0.18);
   }
 
   continueResult() { if (this.pendingResultAction) { const action = this.pendingResultAction; this.pendingResultAction = null; action(); } }
@@ -736,7 +908,18 @@ export class DungeonQuest {
 
   updateHud() {
     if (!this.player) return;
-    this.healthBar.style.width = `${(this.player.hp / this.player.maxHp) * 100}%`; this.healthValue.textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`; this.floorValue.textContent = this.floor; this.coinsValue.textContent = this.save.coins; this.levelValue.textContent = getProgress().level; this.energyBar.style.width = `${this.player.energy}%`; this.potionsValue.textContent = this.save.potions;
+    const livingEnemies = this.enemies.filter((enemy) => !enemy.dead).length;
+    const cleared = this.roomCleared;
+    this.healthBar.style.width = `${(this.player.hp / this.player.maxHp) * 100}%`;
+    this.healthValue.textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`;
+    this.floorValue.textContent = this.floor;
+    this.coinsValue.textContent = this.save.coins;
+    this.levelValue.textContent = getProgress().level;
+    this.energyBar.style.width = `${this.player.energy}%`;
+    this.potionsValue.textContent = this.save.potions;
+    if (this.roomTitle) this.roomTitle.textContent = this.roomSpec?.title || `Room ${this.floor}`;
+    if (this.roomObjective) this.roomObjective.textContent = cleared ? "Exit unlocked · press E at the blue door" : this.roomSpec?.objective || "Defeat every wave";
+    if (this.roomWave) this.roomWave.textContent = cleared ? "ROOM CLEARED" : `WAVE ${Math.max(1, this.currentWave)} / ${this.roomWaves.length} · ${livingEnemies} ${livingEnemies === 1 ? "ENEMY" : "ENEMIES"}`;
   }
 
   updateSettingsUI() { this.soundToggle.checked = !this.save.settings.muted; }
@@ -750,7 +933,7 @@ export class DungeonQuest {
     Object.values(panels).forEach((element) => { if (element) element.hidden = true; });
     this.overlay.hidden = !panel;
     if (panel && panels[panel]) panels[panel].hidden = false;
-    if (panel === "start") { this.hideHud(); this.save = loadSave(); this.updateSettingsUI(); this.saveNote.textContent = `Highest floor: ${this.save.highestFloor} · ${this.save.coins} coins · saved in this browser`; }
+    if (panel === "start") { this.hideHud(); this.save = loadSave(); this.updateSettingsUI(); this.saveNote.textContent = `Highest room: ${this.save.highestFloor} · ${this.save.coins} coins · saved in this browser`; }
     if (panel === "inventory") this.renderInventory();
   }
 
@@ -793,20 +976,33 @@ export class DungeonQuest {
   draw() {
     if (!this.player || !this.world.length) { this.drawMenuBackdrop(); return; }
     const { ctx } = this; const theme = this.theme(); ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); ctx.save(); const shakeX = this.shake ? (Math.random() - 0.5) * this.shake * 18 : 0; const shakeY = this.shake ? (Math.random() - 0.5) * this.shake * 18 : 0; ctx.translate(-this.camera.x + shakeX, -this.camera.y + shakeY); this.drawWorld(theme); ctx.restore();
+    if (this.transition) {
+      const alpha = this.transition.phase === "out" ? this.transition.progress : this.transition.progress;
+      ctx.fillStyle = `rgba(11, 17, 38, ${clamp(alpha, 0, 1)})`;
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      if (alpha > 0.35) { ctx.fillStyle = "#fff1bf"; ctx.font = "900 22px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(`ROOM ${this.transition.targetFloor}`, this.canvas.width / 2, this.canvas.height / 2); }
+    }
+    if (this.roomClearFlash > 0 && !this.transition) {
+      const fade = clamp(this.roomClearFlash > 1.6 ? (2.2 - this.roomClearFlash) * 5 : this.roomClearFlash * 3, 0, 1);
+      ctx.save(); ctx.globalAlpha = fade; ctx.fillStyle = "rgba(20, 27, 59, 0.86)"; ctx.fillRect(this.canvas.width / 2 - 190, 46, 380, 70); ctx.strokeStyle = "#ffe17b"; ctx.lineWidth = 2; ctx.strokeRect(this.canvas.width / 2 - 190, 46, 380, 70); ctx.fillStyle = "#fff1bf"; ctx.font = "900 25px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText("ROOM CLEARED!", this.canvas.width / 2, 77); ctx.fillStyle = "#b9d6ff"; ctx.font = "700 13px Trebuchet MS"; ctx.fillText("The exit door is now unlocked", this.canvas.width / 2, 99); ctx.restore();
+    }
   }
 
   drawWorld(theme) {
     const { ctx } = this; ctx.fillStyle = theme.wall; ctx.fillRect(0, 0, WORLD_COLS * TILE, WORLD_ROWS * TILE);
     const left = Math.max(0, Math.floor(this.camera.x / TILE) - 1); const right = Math.min(WORLD_COLS, Math.ceil((this.camera.x + this.canvas.width) / TILE) + 1); const top = Math.max(0, Math.floor(this.camera.y / TILE) - 1); const bottom = Math.min(WORLD_ROWS, Math.ceil((this.camera.y + this.canvas.height) / TILE) + 1);
     for (let y = top; y < bottom; y += 1) for (let x = left; x < right; x += 1) { if (this.world[y][x] === 0) { ctx.fillStyle = (x + y) % 2 ? theme.tile : theme.tileAlt; ctx.fillRect(x * TILE, y * TILE, TILE - 1, TILE - 1); ctx.fillStyle = "rgba(255,255,255,0.04)"; ctx.fillRect(x * TILE + 4, y * TILE + 4, TILE - 9, 2); } else { ctx.fillStyle = theme.wall; ctx.fillRect(x * TILE, y * TILE, TILE, TILE); ctx.fillStyle = theme.edge; ctx.fillRect(x * TILE + 2, y * TILE + 2, TILE - 4, 3); ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(x * TILE + 2, y * TILE + TILE - 7, TILE - 4, 5); } }
-    this.drawTorches(theme); this.drawExit(theme); this.chests.forEach((chest) => this.drawChest(chest, theme)); this.shrines.forEach((shrine) => this.drawShrine(shrine, theme)); this.loot.forEach((item) => this.drawLoot(item, theme)); this.telegraphs.forEach((item) => this.drawTelegraph(item)); this.projectiles.forEach((item) => this.drawProjectile(item)); this.enemies.forEach((enemy) => this.drawEnemy(enemy)); this.drawPlayer(); this.particles.forEach((particle) => { this.ctx.globalAlpha = clamp(particle.life * 2, 0, 1); this.ctx.fillStyle = particle.color; this.ctx.beginPath(); this.ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2); this.ctx.fill(); this.ctx.globalAlpha = 1; }); this.floaters.forEach((floater) => { this.ctx.globalAlpha = clamp(floater.life * 2, 0, 1); this.ctx.fillStyle = floater.color; this.ctx.font = "900 14px Trebuchet MS"; this.ctx.textAlign = "center"; this.ctx.fillText(floater.text, floater.x, floater.y); this.ctx.globalAlpha = 1; });
+    this.drawTorches(theme); this.drawObstacles(theme); this.drawHazards(); this.drawDoors(theme); this.chests.forEach((chest) => this.drawChest(chest, theme)); this.shrines.forEach((shrine) => this.drawShrine(shrine, theme)); this.loot.forEach((item) => this.drawLoot(item, theme)); this.telegraphs.forEach((item) => this.drawTelegraph(item)); this.projectiles.forEach((item) => this.drawProjectile(item)); this.enemies.forEach((enemy) => this.drawEnemy(enemy)); this.drawPlayer(); this.particles.forEach((particle) => { this.ctx.globalAlpha = clamp(particle.life * 2, 0, 1); this.ctx.fillStyle = particle.color; this.ctx.beginPath(); this.ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2); this.ctx.fill(); this.ctx.globalAlpha = 1; }); this.floaters.forEach((floater) => { this.ctx.globalAlpha = clamp(floater.life * 2, 0, 1); this.ctx.fillStyle = floater.color; this.ctx.font = "900 14px Trebuchet MS"; this.ctx.textAlign = "center"; this.ctx.fillText(floater.text, floater.x, floater.y); this.ctx.globalAlpha = 1; });
   }
 
-  drawTorches(theme) { for (const room of this.rooms) { const points = [{ x: room.x * TILE + 18, y: room.y * TILE + 20 }, { x: (room.x + room.width - 1) * TILE + 30, y: room.y * TILE + 20 }]; points.forEach((point) => { this.ctx.fillStyle = "#4a2e35"; this.ctx.fillRect(point.x - 3, point.y, 6, 21); this.ctx.fillStyle = theme.accent; this.ctx.shadowColor = theme.glow; this.ctx.shadowBlur = 16; this.ctx.beginPath(); this.ctx.arc(point.x, point.y - 3, 6, 0, Math.PI * 2); this.ctx.fill(); this.ctx.shadowBlur = 0; }); } }
+  drawTorches(theme) { for (const room of this.rooms) { const points = [{ x: room.x * TILE + 18, y: room.y * TILE + 20 }, { x: (room.x + room.width - 1) * TILE + 30, y: room.y * TILE + 20 }, { x: room.x * TILE + 18, y: (room.y + room.height - 1) * TILE + 26 }, { x: (room.x + room.width - 1) * TILE + 30, y: (room.y + room.height - 1) * TILE + 26 }]; points.forEach((point) => { this.ctx.fillStyle = "#4a2e35"; this.ctx.fillRect(point.x - 3, point.y, 6, 21); this.ctx.fillStyle = theme.accent; this.ctx.shadowColor = theme.glow; this.ctx.shadowBlur = 16; this.ctx.beginPath(); this.ctx.arc(point.x, point.y - 3, 6, 0, Math.PI * 2); this.ctx.fill(); this.ctx.shadowBlur = 0; }); } }
+  drawObstacles(theme) { for (const obstacle of this.obstacles) { const ctx = this.ctx; ctx.fillStyle = "#202d4b"; ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height); ctx.fillStyle = theme.edge; ctx.fillRect(obstacle.x + 4, obstacle.y + 4, obstacle.width - 8, 6); ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.fillRect(obstacle.x + 5, obstacle.y + obstacle.height - 9, obstacle.width - 10, 5); ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 2; ctx.strokeRect(obstacle.x + 2, obstacle.y + 2, obstacle.width - 4, obstacle.height - 4); } }
+  drawHazards() { for (const hazard of this.hazards) { const ctx = this.ctx; ctx.globalAlpha = 0.45 + Math.sin(performance.now() / 260) * 0.08; ctx.fillStyle = "#ff9b61"; ctx.shadowColor = "#ff6f61"; ctx.shadowBlur = 16; ctx.beginPath(); ctx.arc(hazard.x, hazard.y, hazard.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.strokeStyle = "#ffd071"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hazard.x, hazard.y, hazard.radius - 4, 0, Math.PI * 2); ctx.stroke(); } }
+  drawDoors(theme) { const ctx = this.ctx; if (!this.entrance || !this.exit) return; ctx.save(); ctx.translate(this.entrance.x, this.entrance.y); ctx.fillStyle = "#4c5b76"; ctx.fillRect(-13, -27, 26, 54); ctx.fillStyle = "#18243d"; ctx.fillRect(-8, -20, 16, 40); ctx.fillStyle = "#8ca2c6"; ctx.fillRect(-20, 25, 40, 5); ctx.restore(); this.drawExit(theme); }
   drawChest(chest, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(chest.x, chest.y); ctx.fillStyle = chest.opened ? "#765f59" : "#b56d36"; ctx.fillRect(-18, -12, 36, 25); ctx.fillStyle = chest.opened ? "#574952" : theme.accent; ctx.fillRect(-20, -15, 40, 9); ctx.fillStyle = "#fff0a5"; ctx.fillRect(-3, -4, 6, 8); ctx.restore(); }
   drawShrine(shrine, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(shrine.x, shrine.y); ctx.globalAlpha = shrine.used ? 0.4 : 1; ctx.fillStyle = theme.glow; ctx.shadowColor = theme.glow; ctx.shadowBlur = 19; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(18, 9); ctx.lineTo(0, 22); ctx.lineTo(-18, 9); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
-  drawExit(theme) { const ctx = this.ctx; const pulse = 1 + Math.sin(performance.now() / 280) * 0.08; ctx.save(); ctx.translate(this.exit.x, this.exit.y); ctx.scale(pulse, pulse); ctx.strokeStyle = theme.glow; ctx.lineWidth = 5; ctx.shadowColor = theme.glow; ctx.shadowBlur = 20; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = "rgba(128,200,255,0.22)"; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
-  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(item.x, item.y); ctx.fillStyle = item.type === "coin" ? "#ffd45e" : "#f08ac1"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; ctx.restore(); }
+  drawExit(theme) { const ctx = this.ctx; if (!this.exit) return; const pulse = this.exit.unlocked ? 1 + Math.sin(performance.now() / 280) * 0.08 : 1; ctx.save(); ctx.translate(this.exit.x, this.exit.y); ctx.scale(pulse, pulse); ctx.strokeStyle = this.exit.unlocked ? theme.glow : "#71809e"; ctx.lineWidth = 5; ctx.shadowColor = this.exit.unlocked ? theme.glow : "transparent"; ctx.shadowBlur = this.exit.unlocked ? 20 : 0; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = this.exit.unlocked ? "rgba(128,200,255,0.28)" : "rgba(78,91,120,0.42)"; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); if (!this.exit.unlocked) { ctx.strokeStyle = "#d8e2f1"; ctx.lineWidth = 4; ctx.strokeRect(-8, -2, 16, 14); ctx.fillStyle = "#d8e2f1"; ctx.fillRect(-3, -10, 6, 10); } else { ctx.fillStyle = "#fff1a9"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText("EXIT", 0, 4); } ctx.restore(); }
+  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(item.x, item.y); const reward = item.type === "room-reward"; ctx.fillStyle = item.type === "coin" ? "#ffd45e" : reward ? "#8ed5ff" : "#f08ac1"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = reward ? 18 : 12; ctx.beginPath(); ctx.arc(0, 0, reward ? 12 : 8, 0, Math.PI * 2); ctx.fill(); if (reward) { ctx.strokeStyle = "#fff1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 18 + Math.sin(performance.now() / 240) * 2, 0, Math.PI * 2); ctx.stroke(); } ctx.shadowBlur = 0; ctx.restore(); }
   drawTelegraph(item) { const ctx = this.ctx; ctx.globalAlpha = 0.3 + Math.sin(item.life * 18) * 0.13; ctx.fillStyle = "#ff6c7e"; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffb1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius * (1.1 - item.life * 0.1), 0, Math.PI * 2); ctx.stroke(); }
   drawProjectile(item) { const ctx = this.ctx; ctx.fillStyle = item.color; ctx.shadowColor = item.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
 
