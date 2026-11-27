@@ -17,12 +17,12 @@ const RARITY = {
 };
 
 const DEFAULT_WEAPON = {
-  id: "rusty-sword",
-  name: "Rusty Sword",
+  id: "wooden-sword",
+  name: "Wooden Sword",
   type: "weapon",
   rarity: "Common",
-  damage: 0,
-  description: "A well-loved starter blade. Every hero begins somewhere.",
+  damage: 10,
+  description: "A dependable starter blade.",
 };
 
 const DEFAULT_SAVE = {
@@ -32,6 +32,8 @@ const DEFAULT_SAVE = {
   potions: 1,
   unlockedEquipment: [DEFAULT_WEAPON],
   equipped: { weapon: DEFAULT_WEAPON.id, armor: null },
+  inventory: null,
+  chestStates: {},
   achievements: [],
   clearedRooms: [],
   upgrades: {},
@@ -61,6 +63,101 @@ const ROOM_TEMPLATES = [
 ];
 
 const MOVEMENT_CODES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS"]);
+const INVENTORY_SIZE = 27;
+const HOTBAR_SIZE = 9;
+const STACK_LIMIT = 64;
+const EQUIPMENT_SLOTS = ["helmet", "chestplate", "leggings", "boots", "weapon"];
+
+const ITEM_DEFINITIONS = {
+  "wooden-sword": { name: "Wooden Sword", kind: "equipment", slot: "weapon", rarity: "Common", damage: 10, minRoom: 1, description: "A dependable starter blade." },
+  "stone-sword": { name: "Stone Sword", kind: "equipment", slot: "weapon", rarity: "Common", damage: 15, minRoom: 2, description: "A heavier blade with a solid edge." },
+  "iron-sword": { name: "Iron Sword", kind: "equipment", slot: "weapon", rarity: "Uncommon", damage: 22, minRoom: 6, description: "Reliable forged steel for deeper rooms." },
+  "golden-sword": { name: "Golden Sword", kind: "equipment", slot: "weapon", rarity: "Rare", damage: 28, minRoom: 11, description: "A bright blade that rewards confident swings." },
+  "diamond-sword": { name: "Diamond Sword", kind: "equipment", slot: "weapon", rarity: "Epic", damage: 36, minRoom: 16, description: "A crystalline edge built for elite foes." },
+  "mythic-sword": { name: "Mythic Sword", kind: "equipment", slot: "weapon", rarity: "Legendary", damage: 50, minRoom: 21, description: "A story-worthy weapon with a radiant core." },
+  "leather-helmet": { name: "Leather Helmet", kind: "equipment", slot: "helmet", rarity: "Common", defense: 3, minRoom: 1, description: "Light protection for the first expedition." },
+  "leather-chestplate": { name: "Leather Chestplate", kind: "equipment", slot: "chestplate", rarity: "Common", defense: 4, minRoom: 1, description: "Flexible armor that keeps you moving." },
+  "leather-leggings": { name: "Leather Leggings", kind: "equipment", slot: "leggings", rarity: "Common", defense: 3, minRoom: 1, description: "Simple protection for long dungeon runs." },
+  "leather-boots": { name: "Leather Boots", kind: "equipment", slot: "boots", rarity: "Common", defense: 2, speedBonus: 0.04, minRoom: 1, description: "Soft boots with a little extra spring." },
+  "iron-helmet": { name: "Iron Helmet", kind: "equipment", slot: "helmet", rarity: "Uncommon", defense: 6, minRoom: 6, description: "A sturdy helmet for aggressive rooms." },
+  "iron-chestplate": { name: "Iron Chestplate", kind: "equipment", slot: "chestplate", rarity: "Uncommon", defense: 8, minRoom: 6, description: "Strong forged plates reduce incoming damage." },
+  "iron-leggings": { name: "Iron Leggings", kind: "equipment", slot: "leggings", rarity: "Uncommon", defense: 6, minRoom: 6, description: "Balanced protection for the lower body." },
+  "iron-boots": { name: "Iron Boots", kind: "equipment", slot: "boots", rarity: "Uncommon", defense: 5, speedBonus: 0.06, minRoom: 6, description: "Heavy boots that still keep a steady pace." },
+  "golden-helmet": { name: "Golden Helmet", kind: "equipment", slot: "helmet", rarity: "Rare", defense: 8, minRoom: 11, description: "A warm glow and serious protection." },
+  "golden-chestplate": { name: "Golden Chestplate", kind: "equipment", slot: "chestplate", rarity: "Rare", defense: 11, minRoom: 11, description: "A bright, resilient chest guard." },
+  "golden-leggings": { name: "Golden Leggings", kind: "equipment", slot: "leggings", rarity: "Rare", defense: 8, minRoom: 11, description: "Rare armor with a polished finish." },
+  "golden-boots": { name: "Golden Boots", kind: "equipment", slot: "boots", rarity: "Rare", defense: 7, speedBonus: 0.08, minRoom: 11, description: "Quick-footed boots for dangerous arenas." },
+  "diamond-helmet": { name: "Diamond Helmet", kind: "equipment", slot: "helmet", rarity: "Epic", defense: 11, minRoom: 16, description: "Faceted armor that turns aside heavy blows." },
+  "diamond-chestplate": { name: "Diamond Chestplate", kind: "equipment", slot: "chestplate", rarity: "Epic", defense: 14, minRoom: 16, description: "Exceptional protection for elite rooms." },
+  "diamond-leggings": { name: "Diamond Leggings", kind: "equipment", slot: "leggings", rarity: "Epic", defense: 11, minRoom: 16, description: "Strong, light, and made for a champion." },
+  "diamond-boots": { name: "Diamond Boots", kind: "equipment", slot: "boots", rarity: "Epic", defense: 9, speedBonus: 0.1, minRoom: 16, description: "Fast boots with a brilliant edge." },
+  "mythic-helmet": { name: "Mythic Helmet", kind: "equipment", slot: "helmet", rarity: "Legendary", defense: 15, minRoom: 21, description: "A legendary crown of dungeon light." },
+  "mythic-chestplate": { name: "Mythic Chestplate", kind: "equipment", slot: "chestplate", rarity: "Legendary", defense: 19, minRoom: 21, description: "The strongest protection Quibly has forged." },
+  "mythic-leggings": { name: "Mythic Leggings", kind: "equipment", slot: "leggings", rarity: "Legendary", defense: 15, minRoom: 21, description: "Armor for the final chapters of the quest." },
+  "mythic-boots": { name: "Mythic Boots", kind: "equipment", slot: "boots", rarity: "Legendary", defense: 12, speedBonus: 0.12, minRoom: 21, description: "Legendary boots that make every step count." },
+  "small-potion": { name: "Small Health Potion", kind: "consumable", slot: "potion", rarity: "Common", heal: 25, maxStack: 8, description: "Restores 25 HP." },
+  "large-potion": { name: "Large Health Potion", kind: "consumable", slot: "potion", rarity: "Rare", heal: 60, maxStack: 4, description: "Restores 60 HP." },
+  "strength-potion": { name: "Strength Potion", kind: "consumable", slot: "potion", rarity: "Uncommon", strength: 8, duration: 12, maxStack: 4, description: "Adds 8 attack damage for 12 seconds." },
+  "speed-potion": { name: "Speed Potion", kind: "consumable", slot: "potion", rarity: "Uncommon", speedBonus: 0.28, duration: 12, maxStack: 4, description: "Increases movement speed for 12 seconds." },
+  "coin-pouch": { name: "Coin Pouch", kind: "currency", rarity: "Common", maxStack: 999, description: "Open it to add coins to your Quibly stash." },
+  "slime-gel": { name: "Slime Gel", kind: "material", rarity: "Common", maxStack: STACK_LIMIT, description: "A bouncy crafting material." },
+  bone: { name: "Polished Bone", kind: "material", rarity: "Common", maxStack: STACK_LIMIT, description: "A useful skeleton drop." },
+  "goblin-cloth": { name: "Goblin Cloth", kind: "material", rarity: "Uncommon", maxStack: STACK_LIMIT, description: "Woven with surprisingly strong thread." },
+  "arcane-dust": { name: "Arcane Dust", kind: "material", rarity: "Rare", maxStack: STACK_LIMIT, description: "A magic material from dark mages." },
+};
+
+let itemSerial = 0;
+
+function makeItem(id, quantity = 1) {
+  const definition = ITEM_DEFINITIONS[id];
+  if (!definition) return null;
+  return { uid: `${id}-${Date.now()}-${itemSerial += 1}`, id, name: definition.name, kind: definition.kind, slot: definition.slot || null, rarity: definition.rarity, quantity: clamp(integer(quantity, 1), 1, definition.maxStack || 1), maxStack: definition.maxStack || 1, damage: definition.damage || 0, defense: definition.defense || 0, speedBonus: definition.speedBonus || 0, strength: definition.strength || 0, heal: definition.heal || 0, duration: definition.duration || 0, description: definition.description };
+}
+
+function normalizeItem(value) {
+  if (!value || typeof value !== "object" || !ITEM_DEFINITIONS[value.id]) return null;
+  const item = makeItem(value.id, integer(value.quantity, 1));
+  if (value.uid) item.uid = String(value.uid);
+  return item;
+}
+
+function emptyInventory() {
+  return { main: Array(INVENTORY_SIZE).fill(null), hotbar: Array(HOTBAR_SIZE).fill(null), equipment: { helmet: null, chestplate: null, leggings: null, boots: null, weapon: null }, selectedHotbar: 0 };
+}
+
+function createDefaultInventory(value) {
+  const inventory = emptyInventory();
+  const legacyEquipment = Array.isArray(value?.unlockedEquipment) ? value.unlockedEquipment : [];
+  const legacyWeapon = value?.equipped?.weapon || "";
+  const legacyWeaponItem = legacyEquipment.find((item) => item?.id === legacyWeapon);
+  const starterId = legacyWeaponItem?.id === "rusty-sword" ? "wooden-sword" : ITEM_DEFINITIONS[legacyWeaponItem?.id] ? legacyWeaponItem.id : "wooden-sword";
+  inventory.equipment.weapon = makeItem(starterId);
+  const legacyPotions = integer(value?.potions, 0);
+  if (legacyPotions) inventory.hotbar[0] = makeItem("small-potion", Math.min(legacyPotions, 8));
+  return inventory;
+}
+
+function normalizeInventory(value, legacyValue) {
+  const source = value && typeof value === "object" ? value : createDefaultInventory(legacyValue);
+  const inventory = emptyInventory();
+  ["main", "hotbar"].forEach((container) => {
+    const sourceSlots = Array.isArray(source[container]) ? source[container] : [];
+    inventory[container] = sourceSlots.slice(0, container === "main" ? INVENTORY_SIZE : HOTBAR_SIZE).map(normalizeItem);
+    while (inventory[container].length < (container === "main" ? INVENTORY_SIZE : HOTBAR_SIZE)) inventory[container].push(null);
+  });
+  EQUIPMENT_SLOTS.forEach((slot) => {
+    const item = normalizeItem(source.equipment?.[slot]);
+    inventory.equipment[slot] = item && ((slot === "weapon" && item.slot === "weapon") || (slot !== "weapon" && item.slot === slot)) ? item : null;
+  });
+  if (!inventory.equipment.weapon && !inventory.main.some((item) => item?.id === "wooden-sword") && !inventory.hotbar.some((item) => item?.id === "wooden-sword")) inventory.equipment.weapon = makeItem("wooden-sword");
+  inventory.selectedHotbar = clamp(integer(source.selectedHotbar), 0, HOTBAR_SIZE - 1);
+  return inventory;
+}
+
+function normalizeChestState(value) {
+  if (!value || typeof value !== "object") return { opened: false, contents: [] };
+  return { opened: Boolean(value.opened), contents: Array.isArray(value.contents) ? value.contents.map(normalizeItem).filter(Boolean) : [] };
+}
 
 function integer(value, fallback = 0) {
   const number = Number(value);
@@ -80,7 +177,7 @@ function angleBetween(a, b) {
 }
 
 function normalizeSave(value) {
-  if (!value || typeof value !== "object") return structuredClone(DEFAULT_SAVE);
+  if (!value || typeof value !== "object") value = {};
   const equipment = Array.isArray(value.unlockedEquipment) ? value.unlockedEquipment.filter((item) => item && typeof item === "object" && item.id && item.name) : [];
   const mergedEquipment = equipment.some((item) => item.id === DEFAULT_WEAPON.id) ? equipment : [DEFAULT_WEAPON, ...equipment];
   const equipped = value.equipped && typeof value.equipped === "object" ? value.equipped : {};
@@ -97,6 +194,8 @@ function normalizeSave(value) {
     achievements: Array.isArray(value.achievements) ? [...new Set(value.achievements.map(String))] : [],
     clearedRooms: Array.isArray(value.clearedRooms) ? [...new Set(value.clearedRooms.map((room) => integer(room)).filter((room) => room > 0))] : [],
     upgrades: value.upgrades && typeof value.upgrades === "object" ? { ...value.upgrades } : {},
+    inventory: normalizeInventory(value.inventory, value),
+    chestStates: value.chestStates && typeof value.chestStates === "object" ? Object.fromEntries(Object.entries(value.chestStates).slice(0, 100).map(([key, chest]) => [String(key), normalizeChestState(chest)])) : {},
     settings: { muted: Boolean(value.settings?.muted) },
     tutorialComplete: Boolean(value.tutorialComplete),
   };
@@ -109,7 +208,7 @@ function loadSave() {
     localStorage.setItem(SAVE_KEY, JSON.stringify(save));
     return save;
   } catch {
-    return structuredClone(DEFAULT_SAVE);
+    return normalizeSave(null);
   }
 }
 
@@ -181,6 +280,10 @@ export class DungeonQuest {
     this.tutorialStep = 0;
     this.nearbyChest = null;
     this.nearbyInteraction = null;
+    this.activeChest = null;
+    this.dragSlot = null;
+    this.selectedInventorySlot = null;
+    this.potionEffects = { strength: 0, speed: 0 };
     this.audioContext = null;
     this.bindEvents();
     this.populateStudySets();
@@ -213,6 +316,11 @@ export class DungeonQuest {
     this.quitButton.addEventListener("click", () => this.quitToMenu());
     this.inventoryButton.addEventListener("click", () => this.openInventory());
     this.inventoryClose.addEventListener("click", () => this.closeModal());
+    this.chestClose?.addEventListener("click", () => this.closeChest());
+    this.chestDone?.addEventListener("click", () => this.closeChest());
+    this.quickEquipButton?.addEventListener("click", () => this.quickEquipSelected());
+    this.sortInventoryButton?.addEventListener("click", () => this.sortInventory());
+    this.discardItemButton?.addEventListener("click", () => this.discardSelectedItem());
     this.settingsButton.addEventListener("click", () => { this.stateBeforeModal = "paused"; this.state = "settings"; this.updateSettingsUI(); this.showOnly("settings"); });
     this.settingsClose.addEventListener("click", () => this.closeModal());
     this.potionButton.addEventListener("click", () => this.usePotion());
@@ -225,6 +333,11 @@ export class DungeonQuest {
     });
     this.questionContinue.addEventListener("click", () => this.continueQuestion());
     window.addEventListener("mouseup", () => { this.mouseDown = false; });
+    this.canvas.addEventListener("wheel", (event) => {
+      if (this.state !== "playing") return;
+      event.preventDefault();
+      this.selectHotbar(this.save.inventory.selectedHotbar + (event.deltaY > 0 ? 1 : -1));
+    }, { passive: false });
     window.addEventListener("blur", () => {
       this.resetGameplayInput();
       if (this.state === "playing") this.togglePause(true);
@@ -321,10 +434,16 @@ export class DungeonQuest {
     this.hazards = this.buildHazards(room);
     this.entrance = { x: (room.x + 1) * TILE, y: room.cy * TILE };
     this.exit = { x: (room.x + room.width - 1) * TILE, y: room.cy * TILE, active: true, unlocked: false };
-    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, damage: 10, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
-    const studyChest = { x: (room.x + room.width - 4) * TILE, y: (room.y + 2) * TILE, opened: false, index: 0, required: Boolean(template.requiredChest) };
+    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, baseSpeed: 184, damage: 10, baseDamage: 10, damageReduction: 0, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    const chestId = `room-${this.floor}-chest-0`;
+    const savedChest = normalizeChestState(this.save.chestStates[chestId]);
+    const studyChest = { id: chestId, x: (room.x + room.width - 4) * TILE, y: (room.y + 2) * TILE, opened: savedChest.opened, contents: savedChest.contents, index: 0, required: Boolean(template.requiredChest) };
     this.chests = [studyChest];
-    if (this.floor >= 3 && this.floor % 5 !== 0) this.chests.push({ x: (room.x + 3) * TILE, y: (room.y + room.height - 3) * TILE, opened: false, index: 1, required: false });
+    if (this.floor >= 3 && this.floor % 5 !== 0) {
+      const bonusChestId = `room-${this.floor}-chest-1`;
+      const savedBonusChest = normalizeChestState(this.save.chestStates[bonusChestId]);
+      this.chests.push({ id: bonusChestId, x: (room.x + 3) * TILE, y: (room.y + room.height - 3) * TILE, opened: savedBonusChest.opened, contents: savedBonusChest.contents, index: 1, required: false });
+    }
     this.shrines = this.floor >= 4 ? [{ x: (room.x + 3) * TILE, y: room.cy * TILE, used: false, index: 0 }] : [];
     this.enemies = [];
     this.projectiles = [];
@@ -475,6 +594,8 @@ export class DungeonQuest {
     this.updateRoomProgression(delta);
     this.updateHazards(delta);
     this.updateProjectiles(delta);
+    this.updateGroundLoot(delta);
+    this.updatePotionEffects(delta);
     this.updateEffects(delta);
     this.updateCamera(delta);
     this.updateInteractionPrompt();
@@ -552,6 +673,68 @@ export class DungeonQuest {
         this.damagePlayer(hazard.damage);
       }
     }
+  }
+
+  updateGroundLoot(delta) {
+    for (const drop of this.loot) {
+      if ((drop.type !== "item" && drop.type !== "coin") || drop.pickedUp) continue;
+      drop.age += delta;
+      if (distance(drop, this.player) > 34) continue;
+      if (drop.type === "coin") {
+        drop.pickedUp = true;
+        this.save.coins += drop.amount;
+        this.setTip(`+${drop.amount} coins picked up.`);
+        this.persist();
+        continue;
+      }
+      const remaining = this.addItem(drop.item, false);
+      if (remaining) {
+        drop.item = remaining;
+        if (!drop.warned) { drop.warned = true; this.setTip("Your inventory is full. The loot will stay on the ground."); }
+        continue;
+      }
+      drop.pickedUp = true;
+      this.burst(drop.x, drop.y, RARITY[drop.item.rarity]?.color || "#fff", 10);
+      this.setTip(`${drop.item.name}${drop.item.quantity > 1 ? ` ×${drop.item.quantity}` : ""} picked up.`);
+      this.persist();
+    }
+    this.loot = this.loot.filter((drop) => !drop.pickedUp);
+  }
+
+  updatePotionEffects(delta) {
+    const beforeStrength = this.potionEffects.strength;
+    const beforeSpeed = this.potionEffects.speed;
+    this.potionEffects.strength = Math.max(0, this.potionEffects.strength - delta);
+    this.potionEffects.speed = Math.max(0, this.potionEffects.speed - delta);
+    if (beforeStrength > 0 && this.potionEffects.strength <= 0 || beforeSpeed > 0 && this.potionEffects.speed <= 0) this.applyEquipment();
+  }
+
+  dropItem(x, y, item) {
+    if (!item) return;
+    this.loot.push({ x, y, type: "item", item, age: 0, warned: false, pickedUp: false });
+  }
+
+  dropCoin(x, y, amount) {
+    this.loot.push({ x, y, type: "coin", amount, age: 0, pickedUp: false });
+  }
+
+  dropEnemyLoot(enemy) {
+    const room = this.floor;
+    const dropChance = (chance) => this.random() < chance;
+    const material = enemy.boss ? "arcane-dust" : enemy.type === "slime" ? "slime-gel" : enemy.type === "skeleton" ? "bone" : enemy.type === "goblin" ? "goblin-cloth" : "arcane-dust";
+    if (enemy.boss) {
+      this.dropCoin(enemy.x, enemy.y, 75 + room * 8);
+      this.dropItem(enemy.x - 18, enemy.y, this.makeEquipmentForTier(this.getGearTier(room), this.random() < 0.5 ? "weapon" : "armor"));
+      this.dropItem(enemy.x + 18, enemy.y, makeItem(room >= 11 ? "large-potion" : "small-potion"));
+      this.dropItem(enemy.x, enemy.y - 18, makeItem(material, 3 + room));
+      return;
+    }
+    if (dropChance(0.7)) this.dropCoin(enemy.x, enemy.y, 2 + Math.floor(room * 0.8));
+    if (dropChance(0.35)) this.dropItem(enemy.x + (this.random() - 0.5) * 16, enemy.y + (this.random() - 0.5) * 16, makeItem(material, 1 + this.randomInt(enemy.type === "mage" ? 3 : 2)));
+    if (dropChance(0.15)) this.dropItem(enemy.x, enemy.y + 16, makeItem(room >= 11 ? "large-potion" : "small-potion"));
+    if (dropChance(enemy.type === "skeleton" ? 0.08 : enemy.type === "goblin" ? 0.06 : 0.025)) this.dropItem(enemy.x - 12, enemy.y, this.makeEquipmentForTier(this.getGearTier(room), "weapon"));
+    if (dropChance(enemy.type === "skeleton" ? 0.05 : enemy.type === "goblin" ? 0.04 : 0.012)) this.dropItem(enemy.x + 12, enemy.y, this.makeEquipmentForTier(this.getGearTier(room), "armor"));
+    if (enemy.type === "mage" && dropChance(0.08)) this.dropItem(enemy.x, enemy.y - 14, makeItem("arcane-dust", 2));
   }
 
   clearRoom() {
@@ -744,11 +927,19 @@ export class DungeonQuest {
   }
 
   killEnemy(enemy) {
-    enemy.dead = true; this.burst(enemy.x, enemy.y, enemy.boss ? "#ffd15f" : "#88e5cb", enemy.boss ? 35 : 15); this.playSound(enemy.boss ? 100 : 140, 0.12); if (enemy.boss) { this.save.coins += 100; this.addAchievement("guardian"); this.setTip("The Stone Guardian falls! Find the blue portal to claim the floor reward."); } else { this.save.coins += 3 + this.floor; if (this.random() < 0.18) this.loot.push({ x: enemy.x, y: enemy.y, type: "coin", amount: 5 + this.floor }); } this.persist(); }
+    if (enemy.dead) return;
+    enemy.dead = true;
+    this.burst(enemy.x, enemy.y, enemy.boss ? "#ffd15f" : "#88e5cb", enemy.boss ? 35 : 15);
+    this.playSound(enemy.boss ? 100 : 140, 0.12);
+    this.dropEnemyLoot(enemy);
+    if (enemy.boss) { this.addAchievement("guardian"); this.setTip("The Stone Guardian falls! Collect its reward, then find the blue exit."); }
+    this.persist();
+  }
 
   damagePlayer(amount) {
     if (this.player.invulnerable > 0 || this.state !== "playing") return;
-    this.player.invulnerable = 0.8; this.player.hp = Math.max(0, this.player.hp - amount); this.shake = Math.max(this.shake, 0.22); this.floaters.push({ x: this.player.x, y: this.player.y - 24, text: `-${amount}`, color: "#ff9aab", life: 0.9 }); this.burst(this.player.x, this.player.y, "#ff7891", 8); this.playSound(90, 0.08); if (this.player.hp <= 0) this.gameOver(); }
+    const reduced = Math.max(1, Math.round(amount * (1 - (this.player.damageReduction || 0))));
+    this.player.invulnerable = 0.8; this.player.hp = Math.max(0, this.player.hp - reduced); this.shake = Math.max(this.shake, 0.22); this.floaters.push({ x: this.player.x, y: this.player.y - 24, text: `-${reduced}`, color: "#ff9aab", life: 0.9 }); this.burst(this.player.x, this.player.y, "#ff7891", 8); this.playSound(90, 0.08); if (this.player.hp <= 0) this.gameOver(); }
 
   special() {
     if (this.state !== "playing") return;
@@ -757,8 +948,10 @@ export class DungeonQuest {
   }
 
   usePotion() {
-    if (this.state !== "playing" || this.save.potions <= 0 || this.player.hp >= this.player.maxHp || this.player.potionCooldown > 0) return;
-    this.save.potions -= 1; this.player.hp = Math.min(this.player.maxHp, this.player.hp + 35); this.player.potionCooldown = 0.7; this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); this.setTip("A warm potion restores 35 HP.");
+    if (this.state !== "playing" || this.player.potionCooldown > 0) return;
+    const slot = this.save.inventory.hotbar[this.save.inventory.selectedHotbar];
+    if (!slot || slot.kind !== "consumable") { this.setTip("Select a potion in the hotbar first."); return; }
+    this.consumeItem("hotbar", this.save.inventory.selectedHotbar);
   }
 
   interact() {
@@ -849,7 +1042,21 @@ export class DungeonQuest {
   }
 
   openChest(chest) {
-    chest.opened = true; const gold = 12 + this.floor * 4; this.save.coins += gold; this.player.energy = clamp(this.player.energy + 20, 0, 100); this.save.potions = clamp(this.save.potions + (this.random() > 0.5 ? 1 : 0), 0, 99); const item = this.randomLoot(); if (item) this.addEquipment(item); this.burst(chest.x, chest.y, "#ffd45e", 22); this.persist(); this.setTip(`Treasure found: +${gold} coins${item ? ` and ${item.name}` : ""}.`); this.playSound(600, 0.14); }
+    if (chest.opened && !Array.isArray(chest.contents)) chest.contents = [];
+    if (!chest.opened) {
+      chest.opened = true;
+      chest.contents = this.generateChestLoot();
+      this.player.energy = clamp(this.player.energy + 20, 0, 100);
+      this.burst(chest.x, chest.y, "#ffd45e", 22);
+      this.playSound(600, 0.14);
+      this.setTip("Chest unlocked. Move its rewards into your inventory.");
+    }
+    this.activeChest = chest;
+    this.persist();
+    this.state = "chest";
+    this.renderChestPanel();
+    this.showOnly("chest");
+  }
 
   useShrine(shrine) {
     shrine.used = true; this.player.hp = Math.min(this.player.maxHp, this.player.hp + 28); this.player.energy = 100; this.burst(shrine.x, shrine.y, "#b884ff", 26); this.persist(); this.setTip("The shrine heals you and fully charges your study spell."); this.playSound(520, 0.12);
@@ -869,40 +1076,134 @@ export class DungeonQuest {
   resumeQuest() { this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); }
   quitToMenu() { this.resetGameplayInput(); this.populateStudySets(); this.state = "menu"; this.hideHud(); this.showOnly("start"); this.drawMenuBackdrop(); }
 
-  openInventory() { if (this.state !== "playing" && this.state !== "paused") return; this.stateBeforeModal = this.state; this.state = "inventory"; this.renderInventory(); this.showOnly("inventory"); }
-  closeModal() { if (this.state === "inventory" || this.state === "settings") { this.state = this.stateBeforeModal || "playing"; this.showOnly(this.state === "paused" ? "pause" : null); this.canvas.focus(); } }
+  openInventory() { if (this.state !== "playing" && this.state !== "paused") return; this.resetGameplayInput(); this.stateBeforeModal = this.state; this.state = "inventory"; this.renderInventory(); this.showOnly("inventory"); }
+  closeModal() { if (this.state === "inventory" || this.state === "settings") { this.resetGameplayInput(); this.state = this.stateBeforeModal || "playing"; this.showOnly(this.state === "paused" ? "pause" : null); this.canvas.focus(); } }
+  closeChest() { if (this.state !== "chest") return; this.persist(); this.activeChest = null; this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); this.setTip("Chest closed. Your items are safe in your inventory."); }
+
+  itemGlyph(item) { const glyphs = { "wooden-sword": "W", "stone-sword": "S", "iron-sword": "I", "golden-sword": "G", "diamond-sword": "D", "mythic-sword": "M", "small-potion": "+", "large-potion": "+", "strength-potion": "↑", "speed-potion": "»", "slime-gel": "●", bone: "⌁", "goblin-cloth": "◇", "arcane-dust": "✦", "coin-pouch": "¢" }; if (item.slot === "helmet") return "H"; if (item.slot === "chestplate") return "C"; if (item.slot === "leggings") return "L"; if (item.slot === "boots") return "B"; return glyphs[item.id] || "•"; }
+  itemLabel(item) { if (!item) return "Empty slot"; const stats = item.damage ? ` · ${item.damage} damage` : item.defense ? ` · ${item.defense} defense` : item.heal ? ` · heals ${item.heal}` : ""; return `${item.name} · ${item.rarity}${stats}${item.quantity > 1 ? ` · ${item.quantity}` : ""}`; }
+  itemTooltip(item) { if (!item) return "Select an item to see its details."; const lines = [`${item.name} · ${item.rarity}`, item.damage ? `${item.damage} attack damage` : "", item.defense ? `${item.defense} defense` : "", item.speedBonus ? `+${Math.round(item.speedBonus * 100)}% movement speed` : "", item.heal ? `Restores ${item.heal} HP` : "", item.strength ? `+${item.strength} attack for ${item.duration}s` : "", item.description].filter(Boolean); return lines.join(" · "); }
+
+  renderSlot(root, container, index, item, tooltipRoot) {
+    if (!root) return;
+    const slot = document.createElement("button"); slot.type = "button"; slot.className = `inventory-slot ${item ? `rarity-${item.rarity.toLowerCase()}` : "is-empty"}`; slot.dataset.container = container; slot.dataset.index = index; slot.draggable = Boolean(item); slot.setAttribute("aria-label", this.itemLabel(item)); slot.title = this.itemTooltip(item);
+    if (container === "hotbar") slot.insertAdjacentHTML("afterbegin", `<span class="hotbar-number">${index + 1}</span>`);
+    if (container === "equipment") slot.insertAdjacentHTML("afterbegin", `<span class="equipment-slot-label">${index === "weapon" ? "SWORD" : String(index).toUpperCase()}</span>`);
+    if (item) { const icon = document.createElement("span"); icon.className = "item-icon"; icon.textContent = this.itemGlyph(item); slot.appendChild(icon); if (item.quantity > 1) { const quantity = document.createElement("b"); quantity.className = "item-quantity"; quantity.textContent = item.quantity; slot.appendChild(quantity); } }
+    slot.addEventListener("click", (event) => this.handleSlotClick(container, index, event));
+    slot.addEventListener("contextmenu", (event) => { event.preventDefault(); this.handleSlotRightClick(container, index); });
+    slot.addEventListener("dragstart", () => { this.dragSlot = { container, index }; slot.classList.add("is-dragging"); });
+    slot.addEventListener("dragend", () => { this.dragSlot = null; slot.classList.remove("is-dragging"); });
+    slot.addEventListener("dragover", (event) => event.preventDefault());
+    slot.addEventListener("drop", (event) => { event.preventDefault(); this.dropOnSlot(container, index); });
+    slot.addEventListener("mouseenter", () => { if (tooltipRoot) tooltipRoot.textContent = this.itemTooltip(item); });
+    root.appendChild(slot);
+  }
+
+  renderGrid(root, container, count, tooltipRoot) { if (!root) return; root.innerHTML = ""; for (let index = 0; index < count; index += 1) this.renderSlot(root, container, index, this.getSlotData(container, index), tooltipRoot); }
+
+  renderEquipmentSlots() {
+    if (!this.equipmentSlots) return;
+    this.equipmentSlots.innerHTML = "";
+    EQUIPMENT_SLOTS.forEach((slot) => this.renderSlot(this.equipmentSlots, "equipment", slot, this.getSlotData("equipment", slot), this.inventoryTooltip));
+  }
 
   renderInventory() {
-    const weapon = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.weapon) || DEFAULT_WEAPON;
-    const armor = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.armor);
-    this.inventoryStats.innerHTML = `<span><small>ATTACK</small><strong>${10 + integer(weapon.damage)}</strong></span><span><small>MAX HP</small><strong>${100 + integer(armor?.armor)}</strong></span><span><small>COINS</small><strong>${this.save.coins}</strong></span>`;
-    this.inventoryList.innerHTML = "";
-    this.save.unlockedEquipment.forEach((item) => {
-      const row = document.createElement("div"); row.className = "inventory-item";
-      const info = document.createElement("span"); info.innerHTML = `<strong>${item.name}</strong><small style="color:${RARITY[item.rarity].color}">${item.rarity} · ${item.type === "weapon" ? `+${item.damage} attack` : `+${item.armor} max HP`}</small><em>${item.description}</em>`;
-      const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; const equipped = item.id === this.save.equipped[item.type]; button.textContent = equipped ? "Equipped" : "Equip"; button.disabled = equipped; button.addEventListener("click", () => { this.save.equipped[item.type] = item.id; this.applyEquipment(); this.persist(); this.renderInventory(); }); row.append(info, button); this.inventoryList.appendChild(row);
-    });
-    this.achievementList.innerHTML = this.save.achievements.length ? `<span class="section-kicker">ACHIEVEMENTS</span>${this.save.achievements.map((achievement) => `<span class="achievement-pill">★ ${achievement === "guardian" ? "Guardian breaker" : "First floor"}</span>`).join("")}` : `<span class="section-kicker">ACHIEVEMENTS</span><p>Explore more floors to earn badges.</p>`;
+    if (!this.save?.inventory) return;
+    const equipment = this.save.inventory.equipment;
+    const attack = this.player?.damage || equipment.weapon?.damage || 10;
+    const defense = EQUIPMENT_SLOTS.filter((slot) => slot !== "weapon").reduce((sum, slot) => sum + (equipment[slot]?.defense || 0), 0);
+    const reduction = Math.round(clamp(defense / 100, 0, 0.45) * 100);
+    this.inventoryStats.innerHTML = `<span><small>ATTACK</small><strong>${attack}</strong></span><span><small>DEFENSE</small><strong>${defense} · ${reduction}% reduction</strong></span><span><small>COINS</small><strong>${this.save.coins}</strong></span>`;
+    this.renderEquipmentSlots(); this.renderGrid(this.inventoryGrid, "main", INVENTORY_SIZE, this.inventoryTooltip); this.renderGrid(this.inventoryHotbar, "hotbar", HOTBAR_SIZE, this.inventoryTooltip);
+    if (this.equipmentPreview) this.equipmentPreview.innerHTML = equipment.weapon ? `<strong>${equipment.weapon.name}</strong><span>${equipment.weapon.damage} attack · ${equipment.weapon.rarity}</span>` : "<strong>Wooden Sword</strong><span>10 attack · Common</span>";
+    this.achievementList.innerHTML = this.save.achievements.length ? `<span class="section-kicker">ACHIEVEMENTS</span>${this.save.achievements.map((achievement) => `<span class="achievement-pill">★ ${achievement === "guardian" ? "Guardian breaker" : achievement === "first-room" ? "First room" : achievement}</span>`).join("")}` : `<span class="section-kicker">ACHIEVEMENTS</span><p>Explore more rooms to earn badges.</p>`;
   }
 
-  randomLoot() {
-    if (this.random() > 0.72) return null;
-    const rarity = this.floor >= 5 && this.random() > 0.78 ? "Epic" : this.floor >= 3 && this.random() > 0.62 ? "Rare" : this.random() > 0.5 ? "Uncommon" : "Common";
-    const damage = RARITY[rarity].score * 3 + this.floor;
-    return { id: `blade-${rarity.toLowerCase()}-${Date.now()}-${this.randomInt(1000)}`, name: `${rarity} Moonblade`, type: "weapon", rarity, damage, description: `A ${rarity.toLowerCase()} blade that makes every answer-powered adventure hit harder.` };
+  renderHotbar() { this.renderGrid(this.hotbar, "hotbar", HOTBAR_SIZE, null); this.hotbar?.querySelectorAll(".inventory-slot").forEach((slot) => { if (Number(slot.dataset.index) === this.save.inventory.selectedHotbar) slot.classList.add("is-selected"); }); }
+
+  renderChestPanel() {
+    if (!this.activeChest) return;
+    if (this.chestTitle) this.chestTitle.textContent = `${this.getChestTier()} Chest`;
+    this.renderGrid(this.chestSlots, "chest", 9, this.chestTooltip); this.renderGrid(this.chestInventoryGrid, "main", INVENTORY_SIZE, this.chestTooltip); this.renderGrid(this.chestHotbar, "hotbar", HOTBAR_SIZE, this.chestTooltip);
   }
 
-  addEquipment(item) { if (!this.save.unlockedEquipment.some((existing) => existing.id === item.id)) this.save.unlockedEquipment.push(item); }
+  getSlotData(container, index) { if (container === "chest") return this.activeChest?.contents?.[index] || null; if (container === "equipment") return this.save.inventory.equipment[index] || null; return this.save.inventory[container]?.[index] || null; }
+  setSlotData(container, index, item) { if (container === "chest") { if (this.activeChest) this.activeChest.contents[index] = item || null; } else if (container === "equipment") this.save.inventory.equipment[index] = item || null; else this.save.inventory[container][index] = item || null; }
+  sameStack(first, second) { return first && second && first.id === second.id && first.rarity === second.rarity && first.kind !== "equipment"; }
+  findEmptySlot(container) { const slots = container === "equipment" ? EQUIPMENT_SLOTS : container === "chest" ? Array.from({ length: 9 }, (_, index) => index) : this.save.inventory[container].map((_, index) => index); return slots.find((index) => !this.getSlotData(container, index)); }
+
+  addItem(item, persistAfter = true) {
+    if (!item) return null;
+    const incoming = normalizeItem(item);
+    if (!incoming) return item;
+    if (incoming.kind === "currency") { this.save.coins += incoming.quantity; if (persistAfter) this.persist(); return null; }
+    let remaining = incoming.quantity;
+    ["main", "hotbar"].forEach((container) => { this.save.inventory[container].forEach((slot, index) => { if (remaining > 0 && this.sameStack(slot, incoming) && slot.quantity < slot.maxStack) { const moved = Math.min(remaining, slot.maxStack - slot.quantity); slot.quantity += moved; remaining -= moved; } }); });
+    ["main", "hotbar"].forEach((container) => { while (remaining > 0) { const index = this.findEmptySlot(container); if (index === undefined) break; const quantity = Math.min(remaining, incoming.maxStack); this.setSlotData(container, index, { ...incoming, uid: `${incoming.id}-${Date.now()}-${itemSerial += 1}`, quantity }); remaining -= quantity; } });
+    if (remaining <= 0) { if (persistAfter) this.persist(); return null; }
+    return { ...incoming, quantity: remaining };
+  }
+
+  handleSlotClick(container, index, event) {
+    const item = this.getSlotData(container, index);
+    this.selectedInventorySlot = { container, index };
+    if (event.shiftKey) { this.quickTransfer(container, index); return; }
+    if (!this.dragSlot) { if (item) this.dragSlot = { container, index }; this.updateInventoryTooltip(item); return; }
+    if (this.dragSlot.container === container && this.dragSlot.index === index) { this.dragSlot = null; return; }
+    this.moveSlot(this.dragSlot.container, this.dragSlot.index, container, index); this.dragSlot = null;
+  }
+
+  handleSlotRightClick(container, index) { const item = this.getSlotData(container, index); if (!item) return; const empty = this.findEmptySlot(container === "equipment" ? "main" : container); if (empty === undefined) { this.setTip("There is no empty slot for a split stack."); return; } if (item.quantity <= 1) { this.selectedInventorySlot = { container, index }; this.updateInventoryTooltip(item); return; } const amount = Math.ceil(item.quantity / 2); item.quantity -= amount; this.setSlotData(container === "equipment" ? "main" : container, empty, { ...item, uid: `${item.id}-${Date.now()}-${itemSerial += 1}`, quantity: amount }); this.persist(); this.renderInventory(); }
+  dropOnSlot(container, index) { if (!this.dragSlot) return; this.moveSlot(this.dragSlot.container, this.dragSlot.index, container, index); this.dragSlot = null; }
+
+  moveSlot(fromContainer, fromIndex, toContainer, toIndex) {
+    const source = this.getSlotData(fromContainer, fromIndex); if (!source) return;
+    if (toContainer === "equipment" && !this.isCompatibleEquipment(source, toIndex)) { this.setTip("That item does not fit in this equipment slot."); return; }
+    const target = this.getSlotData(toContainer, toIndex);
+    if (this.sameStack(source, target)) { const moved = Math.min(source.quantity, target.maxStack - target.quantity); target.quantity += moved; source.quantity -= moved; if (!source.quantity) this.setSlotData(fromContainer, fromIndex, null); }
+    else { this.setSlotData(fromContainer, fromIndex, target); this.setSlotData(toContainer, toIndex, source); }
+    this.applyEquipment(); this.persist(); if (this.state === "chest") this.renderChestPanel(); else this.renderInventory();
+  }
+
+  isCompatibleEquipment(item, slot) { return Boolean(item && item.kind === "equipment" && item.slot === slot); }
+  quickTransfer(container, index) { const item = this.getSlotData(container, index); if (!item) return; if (container === "chest") { const remaining = this.addItem(item, false); if (!remaining) this.setSlotData("chest", index, null); else this.setSlotData("chest", index, remaining); } else if (item.kind === "equipment" && item.slot !== "weapon" || item.kind === "equipment" && item.slot === "weapon") this.quickEquipFromSlot(container, index); else { const targetContainer = container === "hotbar" ? "main" : "hotbar"; const target = this.findEmptySlot(targetContainer); if (target === undefined) { this.setTip("That inventory section is full."); return; } this.moveSlot(container, index, targetContainer, target); return; } this.persist(); if (this.state === "chest") this.renderChestPanel(); else this.renderInventory(); }
+  quickEquipFromSlot(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "equipment") return; const slot = item.slot; const current = this.save.inventory.equipment[slot]; const empty = this.findEmptySlot("main"); if (current && empty === undefined && !(container === "main" && this.getSlotData("main", index) === null)) { this.setTip("Make room in your backpack before changing equipment."); return; } this.setSlotData(container, index, current || null); this.save.inventory.equipment[slot] = item; this.applyEquipment(); this.persist(); }
+  quickEquipSelected() { const selected = this.selectedInventorySlot; if (selected && this.getSlotData(selected.container, selected.index)?.kind === "equipment") { this.quickEquipFromSlot(selected.container, selected.index); this.renderInventory(); return; } const candidate = [...this.save.inventory.main.map((item, index) => ({ item, container: "main", index })), ...this.save.inventory.hotbar.map((item, index) => ({ item, container: "hotbar", index }))].find((entry) => entry.item?.kind === "equipment"); if (candidate) { this.quickEquipFromSlot(candidate.container, candidate.index); this.renderInventory(); } else this.setTip("Select a sword or armor piece to equip."); }
+  sortInventory() { const items = [...this.save.inventory.main, ...this.save.inventory.hotbar].filter(Boolean).sort((first, second) => (RARITY[second.rarity]?.score || 0) - (RARITY[first.rarity]?.score || 0) || first.kind.localeCompare(second.kind) || first.name.localeCompare(second.name)); this.save.inventory.main = Array(INVENTORY_SIZE).fill(null); this.save.inventory.hotbar = Array(HOTBAR_SIZE).fill(null); items.forEach((item, index) => { if (index < INVENTORY_SIZE) this.save.inventory.main[index] = item; else if (index < INVENTORY_SIZE + HOTBAR_SIZE) this.save.inventory.hotbar[index - INVENTORY_SIZE] = item; }); this.save.inventory.selectedHotbar = clamp(this.save.inventory.selectedHotbar, 0, HOTBAR_SIZE - 1); this.persist(); this.renderInventory(); this.setTip("Inventory sorted by rarity and category."); }
+  discardSelectedItem() { const selected = this.selectedInventorySlot; const item = selected && this.getSlotData(selected.container, selected.index); if (!item || selected.container === "equipment") { this.setTip("Select an item in your backpack or hotbar first."); return; } if (["Rare", "Epic", "Legendary"].includes(item.rarity) && !window.confirm(`Discard ${item.name}? This item is ${item.rarity}.`)) return; this.setSlotData(selected.container, selected.index, null); this.selectedInventorySlot = null; this.persist(); this.renderInventory(); this.setTip(`${item.name} discarded.`); }
+  updateInventoryTooltip(item) { if (this.inventoryTooltip) this.inventoryTooltip.textContent = this.itemTooltip(item); if (this.chestTooltip) this.chestTooltip.textContent = this.itemTooltip(item); }
+  selectHotbar(index) { this.save.inventory.selectedHotbar = (index + HOTBAR_SIZE) % HOTBAR_SIZE; this.renderHotbar(); this.updateHud(); this.persist(); }
+  getPotionCount() { return [...this.save.inventory.main, ...this.save.inventory.hotbar].reduce((count, item) => count + (item?.kind === "consumable" && item.slot === "potion" ? item.quantity : 0), 0); }
+  consumeItem(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "consumable") return; if (item.heal && this.player.hp >= this.player.maxHp) { this.setTip("Your health is already full."); return; } if (this.player.potionCooldown > 0) return; if (item.heal) { this.player.hp = Math.min(this.player.maxHp, this.player.hp + item.heal); this.setTip(`${item.name} restored ${item.heal} HP.`); } if (item.strength) { this.potionEffects.strength = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } if (item.speedBonus) { this.potionEffects.speed = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } item.quantity -= 1; if (item.quantity <= 0) this.setSlotData(container, index, null); this.player.potionCooldown = 0.7; this.applyEquipment(); this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); }
+
+  getGearTier(room = this.floor) { if (room >= 21) return "mythic"; if (room >= 16) return "diamond"; if (room >= 11) return "golden"; if (room >= 6) return "iron"; return room >= 2 ? "stone" : "wooden"; }
+  getChestTier() { if (this.floor >= 21) return "Legendary"; if (this.floor >= 16) return "Epic"; if (this.floor >= 11) return "Rare"; return this.floor >= 6 ? "Rare" : "Common"; }
+  makeEquipmentForTier(tier, category = "weapon") { const armorTier = tier === "wooden" || tier === "stone" ? "leather" : tier; const id = category === "weapon" ? `${tier}-sword` : `${armorTier}-${["helmet", "chestplate", "leggings", "boots"][this.randomInt(4)]}`; return makeItem(id); }
+  generateChestLoot() { const tier = this.getGearTier(this.floor); const loot = [this.makeEquipmentForTier(tier, this.random() < 0.65 ? "weapon" : "armor"), makeItem("coin-pouch", 12 + this.floor * 4), makeItem(this.floor >= 11 ? "large-potion" : "small-potion")]; if (this.floor >= 6) loot.push(this.makeEquipmentForTier(tier, "armor")); if (this.floor >= 16) loot.push(makeItem("arcane-dust", 3)); return loot.filter(Boolean); }
+
   addAchievement(name) { if (!this.save.achievements.includes(name)) this.save.achievements.push(name); }
 
   applyEquipment() {
-    const weapon = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.weapon) || DEFAULT_WEAPON;
-    const armor = this.save.unlockedEquipment.find((item) => item.id === this.save.equipped.armor);
-    if (!this.player) return;
-    this.player.damage = 10 + integer(weapon.damage); this.player.maxHp = 100 + integer(armor?.armor); this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+    if (!this.player || !this.save.inventory) return;
+    const equipment = this.save.inventory.equipment;
+    const defense = EQUIPMENT_SLOTS.filter((slot) => slot !== "weapon").reduce((sum, slot) => sum + (equipment[slot]?.defense || 0), 0);
+    const bootsBonus = equipment.boots?.speedBonus || 0;
+    this.player.baseDamage = equipment.weapon?.damage || 10;
+    this.player.damage = this.player.baseDamage + (this.potionEffects.strength > 0 ? 8 : 0);
+    this.player.damageReduction = clamp(defense / 100, 0, 0.45);
+    this.player.maxHp = 100 + Math.floor(defense * 0.8);
+    this.player.speed = this.player.baseSpeed * (1 + bootsBonus + (this.potionEffects.speed > 0 ? 0.28 : 0));
+    this.player.hp = Math.min(this.player.hp, this.player.maxHp);
   }
 
-  persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(normalizeSave(this.save))); } catch { /* gameplay continues in memory */ } this.save = normalizeSave(this.save); this.updateHud(); this.renderInventory(); }
+  persist() {
+    if (Array.isArray(this.chests)) this.chests.forEach((chest) => { if (chest.id) this.save.chestStates[chest.id] = { opened: Boolean(chest.opened), contents: Array.isArray(chest.contents) ? chest.contents : [] }; });
+    this.save.inventory.selectedHotbar = clamp(integer(this.save.inventory.selectedHotbar), 0, HOTBAR_SIZE - 1);
+    this.save = normalizeSave(this.save);
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch { /* gameplay continues in memory */ }
+    this.updateHud(); this.renderInventory(); if (this.state === "chest") this.renderChestPanel();
+  }
 
   dispatchProgress(progress = getProgress(), leveledUp = false) { window.dispatchEvent(new CustomEvent(XP_EVENT, { detail: { progress, leveledUp } })); }
 
@@ -916,7 +1217,8 @@ export class DungeonQuest {
     this.coinsValue.textContent = this.save.coins;
     this.levelValue.textContent = getProgress().level;
     this.energyBar.style.width = `${this.player.energy}%`;
-    this.potionsValue.textContent = this.save.potions;
+    this.potionsValue.textContent = this.getPotionCount();
+    this.renderHotbar();
     if (this.roomTitle) this.roomTitle.textContent = this.roomSpec?.title || `Room ${this.floor}`;
     if (this.roomObjective) this.roomObjective.textContent = cleared ? "Exit unlocked · press E at the blue door" : this.roomSpec?.objective || "Defeat every wave";
     if (this.roomWave) this.roomWave.textContent = cleared ? "ROOM CLEARED" : `WAVE ${Math.max(1, this.currentWave)} / ${this.roomWaves.length} · ${livingEnemies} ${livingEnemies === 1 ? "ENEMY" : "ENEMIES"}`;
@@ -929,7 +1231,7 @@ export class DungeonQuest {
   showOnly(panel) {
     this.resetGameplayInput();
     this.hideInteractionPrompt();
-    const panels = { start: this.startPanel, question: this.questionPanel, pause: this.pausePanel, result: this.resultPanel, inventory: this.inventoryPanel, settings: this.settingsPanel };
+    const panels = { start: this.startPanel, question: this.questionPanel, pause: this.pausePanel, result: this.resultPanel, inventory: this.inventoryPanel, chest: this.chestPanel, settings: this.settingsPanel };
     Object.values(panels).forEach((element) => { if (element) element.hidden = true; });
     this.overlay.hidden = !panel;
     if (panel && panels[panel]) panels[panel].hidden = false;
@@ -940,7 +1242,14 @@ export class DungeonQuest {
   setTip(message) { this.tutorialTip.textContent = message; }
 
   handleKeyDown(event) {
-    if (event.code === "Escape") { this.togglePause(); return; }
+    if (event.code === "Escape") {
+      if (this.state === "inventory") this.closeModal();
+      else if (this.state === "chest") this.closeChest();
+      else this.togglePause();
+      return;
+    }
+    if (event.code === "KeyE" && this.state === "inventory") { this.closeModal(); return; }
+    if (event.code === "KeyE" && this.state === "chest") { this.closeChest(); return; }
     if (this.state !== "playing") return;
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
     if (event.repeat && ["Space", "KeyE", "KeyQ", "KeyP"].includes(event.code)) return;
@@ -949,8 +1258,14 @@ export class DungeonQuest {
       this.updateMovementIntent();
       return;
     }
+    if (event.code.startsWith("Digit") && Number(event.code.slice(5)) >= 1 && Number(event.code.slice(5)) <= 9) { this.selectHotbar(Number(event.code.slice(5)) - 1); return; }
     if (event.code === "Space") this.attack();
-    if (event.code === "KeyE") this.interact();
+    if (event.code === "KeyE") {
+      const nearby = this.getNearestInteraction();
+      const lockedExit = this.exit && !this.exit.unlocked && distance(this.exit, this.player) < 78;
+      if (nearby || lockedExit) this.interact();
+      else this.openInventory();
+    }
     if (event.code === "KeyQ") this.special();
     if (event.code === "KeyP") this.usePotion();
   }
@@ -1002,7 +1317,7 @@ export class DungeonQuest {
   drawChest(chest, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(chest.x, chest.y); ctx.fillStyle = chest.opened ? "#765f59" : "#b56d36"; ctx.fillRect(-18, -12, 36, 25); ctx.fillStyle = chest.opened ? "#574952" : theme.accent; ctx.fillRect(-20, -15, 40, 9); ctx.fillStyle = "#fff0a5"; ctx.fillRect(-3, -4, 6, 8); ctx.restore(); }
   drawShrine(shrine, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(shrine.x, shrine.y); ctx.globalAlpha = shrine.used ? 0.4 : 1; ctx.fillStyle = theme.glow; ctx.shadowColor = theme.glow; ctx.shadowBlur = 19; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(18, 9); ctx.lineTo(0, 22); ctx.lineTo(-18, 9); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
   drawExit(theme) { const ctx = this.ctx; if (!this.exit) return; const pulse = this.exit.unlocked ? 1 + Math.sin(performance.now() / 280) * 0.08 : 1; ctx.save(); ctx.translate(this.exit.x, this.exit.y); ctx.scale(pulse, pulse); ctx.strokeStyle = this.exit.unlocked ? theme.glow : "#71809e"; ctx.lineWidth = 5; ctx.shadowColor = this.exit.unlocked ? theme.glow : "transparent"; ctx.shadowBlur = this.exit.unlocked ? 20 : 0; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = this.exit.unlocked ? "rgba(128,200,255,0.28)" : "rgba(78,91,120,0.42)"; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); if (!this.exit.unlocked) { ctx.strokeStyle = "#d8e2f1"; ctx.lineWidth = 4; ctx.strokeRect(-8, -2, 16, 14); ctx.fillStyle = "#d8e2f1"; ctx.fillRect(-3, -10, 6, 10); } else { ctx.fillStyle = "#fff1a9"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText("EXIT", 0, 4); } ctx.restore(); }
-  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(item.x, item.y); const reward = item.type === "room-reward"; ctx.fillStyle = item.type === "coin" ? "#ffd45e" : reward ? "#8ed5ff" : "#f08ac1"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = reward ? 18 : 12; ctx.beginPath(); ctx.arc(0, 0, reward ? 12 : 8, 0, Math.PI * 2); ctx.fill(); if (reward) { ctx.strokeStyle = "#fff1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 18 + Math.sin(performance.now() / 240) * 2, 0, Math.PI * 2); ctx.stroke(); } ctx.shadowBlur = 0; ctx.restore(); }
+  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); const bob = item.age ? Math.sin(item.age * 5) * 3 : 0; ctx.translate(item.x, item.y - bob); const reward = item.type === "room-reward"; const lootItem = item.item; const color = lootItem ? (RARITY[lootItem.rarity]?.color || "#fff") : item.type === "coin" ? "#ffd45e" : "#8ed5ff"; ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = lootItem && ["Rare", "Epic", "Legendary"].includes(lootItem.rarity) ? 18 : 12; ctx.beginPath(); ctx.arc(0, 0, lootItem ? 11 : reward ? 12 : 8, 0, Math.PI * 2); ctx.fill(); if (lootItem) { ctx.fillStyle = "#202b4d"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(this.itemGlyph(lootItem), 0, 4); if (lootItem.quantity > 1) { ctx.fillStyle = "#fff"; ctx.font = "900 10px Trebuchet MS"; ctx.fillText(lootItem.quantity, 13, 13); } } if (reward || ["Epic", "Legendary"].includes(lootItem?.rarity)) { ctx.strokeStyle = "#fff1a9"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 17 + Math.sin(performance.now() / 240) * 2, 0, Math.PI * 2); ctx.stroke(); } ctx.shadowBlur = 0; ctx.restore(); }
   drawTelegraph(item) { const ctx = this.ctx; ctx.globalAlpha = 0.3 + Math.sin(item.life * 18) * 0.13; ctx.fillStyle = "#ff6c7e"; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffb1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius * (1.1 - item.life * 0.1), 0, Math.PI * 2); ctx.stroke(); }
   drawProjectile(item) { const ctx = this.ctx; ctx.fillStyle = item.color; ctx.shadowColor = item.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
 
@@ -1015,6 +1330,8 @@ export class DungeonQuest {
     const ctx = this.ctx;
     const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0;
     if (blink) return;
+    const armor = this.save.inventory?.equipment?.chestplate;
+    const armorColor = armor ? ({ Common: "#a9785c", Uncommon: "#9daab8", Rare: "#f4c85f", Epic: "#75b9ff", Legendary: "#db8cff" }[armor.rarity] || "#4b86ef") : "#4b86ef";
     ctx.save();
     ctx.translate(this.player.x, this.player.y);
 
@@ -1022,18 +1339,18 @@ export class DungeonQuest {
     // attack direction never gets coupled to the character's left/right flip.
     ctx.save();
     ctx.scale(this.player.visualFacing === "left" ? -1 : 1, 1);
-    ctx.fillStyle = "#4b86ef";
+    ctx.fillStyle = armorColor;
     ctx.beginPath();
     ctx.arc(0, 0, 17, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#83c9ff";
+    ctx.fillStyle = armor ? "#dcecff" : "#83c9ff";
     ctx.beginPath();
     ctx.arc(0, -7, 12, Math.PI, 0);
     ctx.fill();
     ctx.fillStyle = "#203a62";
     ctx.fillRect(-8, -4, 4, 5);
     ctx.fillRect(4, -4, 4, 5);
-    ctx.fillStyle = "#ffd45e";
+    ctx.fillStyle = this.save.inventory?.equipment?.boots ? "#ffe9a2" : "#ffd45e";
     ctx.fillRect(-14, 13, 28, 5);
     ctx.restore();
 
@@ -1061,7 +1378,9 @@ export class DungeonQuest {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    ctx.strokeStyle = "#e8f2ff";
+    const weapon = this.save.inventory?.equipment?.weapon;
+    const swordColor = weapon ? ({ Common: "#e8f2ff", Uncommon: "#7fe2ac", Rare: "#5aa6ff", Epic: "#ad7af5", Legendary: "#ffc94e" }[weapon.rarity] || "#e8f2ff") : "#e8f2ff";
+    ctx.strokeStyle = swordColor;
     ctx.lineWidth = 5;
     ctx.lineCap = "round";
     ctx.beginPath();
