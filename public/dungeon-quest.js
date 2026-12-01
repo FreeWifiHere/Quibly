@@ -1366,7 +1366,23 @@ export class DungeonQuest {
     });
   }
 
-  renderHotbar() { this.renderGrid(this.hotbar, "hotbar", HOTBAR_SIZE, null); this.hotbar?.querySelectorAll(".inventory-slot").forEach((slot) => { if (Number(slot.dataset.index) === this.save.inventory.selectedHotbar) slot.classList.add("is-selected"); }); }
+  renderHotbar() {
+    if (!this.hotbar) return;
+    this.hotbar.innerHTML = "";
+    const selected = this.getQuickUsePotionSlot();
+    this.hotbar.hidden = !selected;
+    if (!selected) return;
+    const slot = document.createElement("button");
+    slot.type = "button";
+    slot.className = `inventory-slot quick-use-hotbar-slot rarity-${selected.item.rarity.toLowerCase()} is-selected`;
+    slot.setAttribute("aria-label", `Use ${selected.item.name}`);
+    const icon = document.createElement("span");
+    icon.className = "item-icon";
+    icon.innerHTML = this.itemIcon(selected.item, 40);
+    slot.appendChild(icon);
+    slot.addEventListener("click", () => this.usePotion());
+    this.hotbar.appendChild(slot);
+  }
 
   renderChestPanel() {
     if (!this.activeChest) return;

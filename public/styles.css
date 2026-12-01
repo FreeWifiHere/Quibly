@@ -199,6 +199,7 @@ h1 span { color: var(--yellow); text-shadow: 3px 4px 0 rgba(24, 48, 82, 0.12); }
 @media (prefers-reduced-motion: reduce) { .dungeon-reward-toast { animation: none; }.dungeon-reward-toast.is-leaving { animation: none; opacity: 0; } }
 
 .dungeon-hotbar { position: absolute; z-index: 4; right: 50%; bottom: 52px; display: flex; gap: 4px; padding: 5px; border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; background: rgba(12,20,42,0.78); transform: translateX(50%); pointer-events: auto; }
+.dungeon-hotbar .quick-use-hotbar-slot { width: 48px; height: 48px; aspect-ratio: auto; border: 0; background: transparent; box-shadow: none; }.dungeon-hotbar .quick-use-hotbar-slot:hover, .dungeon-hotbar .quick-use-hotbar-slot:focus-visible { border: 0; background: transparent; box-shadow: none; transform: translateY(-1px); }.dungeon-hotbar .quick-use-hotbar-slot .item-icon { width: 40px; height: 40px; background: transparent; }
 .inventory-stats { grid-template-columns: repeat(3, 1fr); }.inventory-stats strong { font-size: 0.66rem; }
 .inventory-section-label { display: block; margin: 15px 0 7px; color: #7f8eb2; font-size: 0.52rem; font-weight: 900; letter-spacing: 0.12em; }
 .equipment-layout { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 12px; align-items: stretch; }
