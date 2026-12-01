@@ -154,8 +154,9 @@ function normalizeInventory(value, legacyValue) {
   if (!inventory.equipment.weapon && !inventory.main.some((item) => item?.id === "wooden-sword") && !inventory.hotbar.some((item) => item?.id === "wooden-sword")) inventory.equipment.weapon = makeItem("wooden-sword");
   inventory.selectedHotbar = clamp(integer(source.selectedHotbar), 0, HOTBAR_SIZE - 1);
   const potionItems = [...inventory.main, ...inventory.hotbar].filter((item) => item?.kind === "consumable" && item.slot === "potion" && item.quantity > 0);
-  const savedPotionUid = typeof source.quickUsePotionUid === "string" ? source.quickUsePotionUid : "";
-  inventory.quickUsePotionUid = potionItems.some((item) => item.uid === savedPotionUid) ? savedPotionUid : potionItems[0]?.uid || null;
+  const healthPotionItems = potionItems.filter((item) => item.heal > 0);
+  const preferredHealthPotion = healthPotionItems.find((item) => item.id === "small-potion") || healthPotionItems.find((item) => item.id === "large-potion") || healthPotionItems[0] || null;
+  inventory.quickUsePotionUid = preferredHealthPotion?.uid || null;
   return inventory;
 }
 
@@ -1022,7 +1023,8 @@ export class DungeonQuest {
   }
 
   getQuickUsePotionSlot() {
-    return this.getPotionSlots().find(({ item }) => item.uid === this.save.inventory.quickUsePotionUid) || null;
+    const healthPotions = this.getPotionSlots().filter(({ item }) => item.heal > 0);
+    return healthPotions.find(({ item }) => item.id === "small-potion") || healthPotions.find(({ item }) => item.id === "large-potion") || healthPotions[0] || null;
   }
 
   selectQuickUsePotion(container, index) {
@@ -1030,7 +1032,7 @@ export class DungeonQuest {
     if (!item || item.kind !== "consumable" || item.slot !== "potion") return;
     this.save.inventory.quickUsePotionUid = item.uid;
     this.persist();
-    this.setTip(`${item.name} selected for Quick Use. Press P or click Use.`);
+    this.setTip(`${item.name} selected for Quick Use. Press P or click the potion image.`);
   }
 
   interact() {
@@ -1386,16 +1388,22 @@ export class DungeonQuest {
     if (!this.hotbar) return;
     this.hotbar.innerHTML = "";
     const selected = this.getQuickUsePotionSlot();
-    this.hotbar.hidden = !selected;
-    if (!selected) return;
+    const potionCount = this.getHealthPotionCount();
+    const displayItem = selected?.item || { id: "small-potion", name: "Small Health Potion", rarity: "Common", icon: ITEM_ICON_REGISTRY["small-potion"]?.icon || "potion-small" };
+    this.hotbar.hidden = false;
     const slot = document.createElement("button");
     slot.type = "button";
-    slot.className = `inventory-slot quick-use-hotbar-slot rarity-${selected.item.rarity.toLowerCase()} is-selected`;
-    slot.setAttribute("aria-label", `Use ${selected.item.name}`);
+    slot.className = `inventory-slot quick-use-hotbar-slot rarity-${displayItem.rarity.toLowerCase()}${potionCount ? " is-selected" : " is-unavailable"}`;
+    slot.disabled = potionCount === 0;
+    slot.setAttribute("aria-disabled", String(potionCount === 0));
+    slot.setAttribute("aria-label", potionCount ? `Use health potion. ${potionCount} remaining.` : "No health potions available.");
     const icon = document.createElement("span");
     icon.className = "item-icon";
-    icon.innerHTML = this.itemIcon(selected.item, 40);
-    slot.appendChild(icon);
+    icon.innerHTML = this.itemIcon(displayItem, 40);
+    const quantity = document.createElement("b");
+    quantity.className = "quick-use-potion-quantity";
+    quantity.textContent = String(potionCount);
+    slot.append(icon, quantity);
     this.hotbar.appendChild(slot);
   }
 
@@ -1454,8 +1462,9 @@ export class DungeonQuest {
   discardSelectedItem() { const selected = this.selectedInventorySlot; const item = selected && this.getSlotData(selected.container, selected.index); if (!item || selected.container === "equipment") { this.setTip("Select an item in your backpack or hotbar first."); return; } if (["Rare", "Epic", "Legendary"].includes(item.rarity) && !window.confirm(`Discard ${item.name}? This item is ${item.rarity}.`)) return; this.setSlotData(selected.container, selected.index, null); this.selectedInventorySlot = null; this.persist(); this.renderInventory(); this.setTip(`${item.name} discarded.`); }
   updateInventoryTooltip(item) { if (this.inventoryTooltip) this.inventoryTooltip.textContent = this.itemTooltip(item); if (this.chestTooltip) this.chestTooltip.textContent = this.itemTooltip(item); }
   selectHotbar(index) { this.save.inventory.selectedHotbar = (index + HOTBAR_SIZE) % HOTBAR_SIZE; this.renderHotbar(); this.updateHud(); this.persist(); }
-  getPotionCount() { return [...this.save.inventory.main, ...this.save.inventory.hotbar].reduce((count, item) => count + (item?.kind === "consumable" && item.slot === "potion" ? item.quantity : 0), 0); }
-  consumeItem(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "consumable") return; if (item.heal && this.player.hp >= this.player.maxHp) { this.setTip(`${item.name} cannot be used while your health is full.`); return; } if (this.player.potionCooldown > 0) { this.setTip("Your potion is still cooling down."); return; } if (item.heal) { this.player.hp = Math.min(this.player.maxHp, this.player.hp + item.heal); this.setTip(`${item.name} restored ${item.heal} HP.`); } if (item.strength) { this.potionEffects.strength = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } if (item.speedBonus) { this.potionEffects.speed = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } item.quantity -= 1; if (item.quantity <= 0) this.setSlotData(container, index, null); this.player.potionCooldown = 0.7; this.applyEquipment(); this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); }
+  getHealthPotionCount() { return [...this.save.inventory.main, ...this.save.inventory.hotbar].reduce((count, item) => count + (item?.kind === "consumable" && item.heal > 0 ? item.quantity : 0), 0); }
+  getPotionCount() { return this.getHealthPotionCount(); }
+  consumeItem(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "consumable") return; if (item.heal && this.player.hp >= this.player.maxHp) { this.setTip(`${item.name} cannot be used while your health is full.`); return; } if (this.player.potionCooldown > 0) { this.setTip("Your potion is still cooling down."); return; } if (item.heal) { const startingHp = this.player.hp; this.player.hp = Math.min(this.player.maxHp, this.player.hp + item.heal); const restored = Math.ceil(this.player.hp - startingHp); this.setTip(`${item.name} restored ${restored} HP.`); this.floaters.push({ x: this.player.x, y: this.player.y - 24, text: `+${restored}`, color: "#78e69e", life: 0.9 }); } if (item.strength) { this.potionEffects.strength = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } if (item.speedBonus) { this.potionEffects.speed = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } item.quantity -= 1; if (item.quantity <= 0) this.setSlotData(container, index, null); this.player.potionCooldown = 0.7; this.applyEquipment(); this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); }
 
   getGearTier(room = this.floor) { if (room >= 21) return "mythic"; if (room >= 16) return "diamond"; if (room >= 11) return "golden"; if (room >= 6) return "iron"; return room >= 2 ? "stone" : "wooden"; }
   getChestTier() { if (this.floor >= 21) return "Legendary"; if (this.floor >= 16) return "Epic"; if (this.floor >= 11) return "Rare"; return this.floor >= 6 ? "Rare" : "Common"; }
