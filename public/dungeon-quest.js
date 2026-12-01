@@ -992,7 +992,7 @@ export class DungeonQuest {
   usePotion() {
     if (this.state !== "playing" || this.player.potionCooldown > 0) return;
     const slot = this.save.inventory.hotbar[this.save.inventory.selectedHotbar];
-    if (!slot || slot.kind !== "consumable") { this.setTip("Select a potion in the hotbar first."); return; }
+    if (!slot || slot.kind !== "consumable" || slot.slot !== "potion") { this.setTip("Open Inventory and use a potion from the Potion Satchel, or place one in your hotbar."); return; }
     this.consumeItem("hotbar", this.save.inventory.selectedHotbar);
   }
 
@@ -1288,8 +1288,50 @@ export class DungeonQuest {
     const reduction = Math.round(clamp(defense / 100, 0, 0.45) * 100);
     this.inventoryStats.innerHTML = `<span><small>ATTACK</small><strong>${attack}</strong></span><span><small>DEFENSE</small><strong>${defense} · ${reduction}% reduction</strong></span><span><small>COINS</small><strong>${this.save.coins}</strong></span>`;
     this.renderEquipmentSlots(); this.renderGrid(this.inventoryGrid, "main", INVENTORY_SIZE, this.inventoryTooltip); this.renderGrid(this.inventoryHotbar, "hotbar", HOTBAR_SIZE, this.inventoryTooltip);
+    this.renderPotionUsePanel();
     if (this.equipmentPreview) this.equipmentPreview.innerHTML = equipment.weapon ? `<strong>${equipment.weapon.name}</strong><span>${equipment.weapon.damage} attack · ${equipment.weapon.rarity}</span>` : "<strong>Wooden Sword</strong><span>10 attack · Common</span>";
     this.achievementList.innerHTML = this.save.achievements.length ? `<span class="section-kicker">ACHIEVEMENTS</span>${this.save.achievements.map((achievement) => `<span class="achievement-pill">★ ${achievement === "guardian" ? "Guardian breaker" : achievement === "first-room" ? "First room" : achievement}</span>`).join("")}` : `<span class="section-kicker">ACHIEVEMENTS</span><p>Explore more rooms to earn badges.</p>`;
+  }
+
+  renderPotionUsePanel() {
+    if (!this.potionUseList) return;
+    this.potionUseList.innerHTML = "";
+    const potionSlots = [];
+    ["main", "hotbar"].forEach((container) => {
+      this.save.inventory[container].forEach((item, index) => {
+        if (item?.kind === "consumable" && item.slot === "potion" && item.quantity > 0) potionSlots.push({ container, index, item });
+      });
+    });
+    if (!potionSlots.length) {
+      const empty = document.createElement("p");
+      empty.className = "potion-use-empty";
+      empty.textContent = "No potions yet. Find one in a treasure chest.";
+      this.potionUseList.appendChild(empty);
+      return;
+    }
+    potionSlots.forEach(({ container, index, item }) => {
+      const row = document.createElement("div");
+      row.className = `potion-use-row rarity-${item.rarity.toLowerCase()}`;
+      const icon = document.createElement("span");
+      icon.className = "potion-use-icon";
+      icon.innerHTML = this.itemIcon(item, 34);
+      icon.setAttribute("aria-hidden", "true");
+      const copy = document.createElement("span");
+      copy.className = "potion-use-copy";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const effect = document.createElement("small");
+      effect.textContent = item.heal ? `Restores ${item.heal} HP · ×${item.quantity}` : `${item.description} · ×${item.quantity}`;
+      copy.append(name, effect);
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "text-button potion-use-button";
+      use.textContent = "Use";
+      use.setAttribute("aria-label", `Use ${item.name}`);
+      use.addEventListener("click", () => this.consumeItem(container, index));
+      row.append(icon, copy, use);
+      this.potionUseList.appendChild(row);
+    });
   }
 
   renderHotbar() { this.renderGrid(this.hotbar, "hotbar", HOTBAR_SIZE, null); this.hotbar?.querySelectorAll(".inventory-slot").forEach((slot) => { if (Number(slot.dataset.index) === this.save.inventory.selectedHotbar) slot.classList.add("is-selected"); }); }

@@ -377,6 +377,7 @@ const dungeonQuest = new DungeonQuest({
   levelValue: document.querySelector("#dungeon-level-value"),
   energyBar: document.querySelector("#dungeon-energy-bar"),
   potionsValue: document.querySelector("#dungeon-potions-value"),
+  potionUseList: document.querySelector("#dungeon-potion-use-list"),
   inventoryStats: document.querySelector("#dungeon-inventory-stats"),
   inventoryGrid: document.querySelector("#dungeon-inventory-grid"),
   inventoryHotbar: document.querySelector("#dungeon-inventory-hotbar"),

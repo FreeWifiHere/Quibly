@@ -177,7 +177,7 @@
                 <button class="hud-button" id="dungeon-pause-button" type="button">Pause</button>
               </div>
               <div class="dungeon-hotbar" id="dungeon-hotbar" aria-label="Hotbar"></div>
-              <div class="dungeon-bottom-hud"><div><span class="hud-label">SPACE</span><strong>Sword slash</strong></div><div><span class="hud-label">Q</span><strong>Study spell</strong><i class="ability-meter"><b id="dungeon-energy-bar"></b></i></div><div><span class="hud-label">E</span><strong>Inventory / interact</strong></div><div class="potion-hud"><span class="hud-label">POTION</span><strong id="dungeon-potions-value">0</strong><button id="dungeon-potion-button" type="button" aria-label="Use selected potion">+</button></div></div>
+              <div class="dungeon-bottom-hud"><div><span class="hud-label">SPACE</span><strong>Sword slash</strong></div><div><span class="hud-label">Q</span><strong>Study spell</strong><i class="ability-meter"><b id="dungeon-energy-bar"></b></i></div><div><span class="hud-label">E</span><strong>Inventory / interact</strong></div><div class="potion-hud"><span class="hud-label">POTION · P</span><strong id="dungeon-potions-value">0</strong><button id="dungeon-potion-button" type="button" aria-label="Use selected potion">Use</button></div></div>
             </div>
             <div class="dungeon-overlay" id="dungeon-overlay">
               <div class="dungeon-panel dungeon-start-panel" id="dungeon-start-panel">
@@ -209,6 +209,7 @@
                 <div class="inventory-stats" id="dungeon-inventory-stats"></div>
                 <div class="equipment-layout"><div><span class="inventory-section-label">EQUIPMENT</span><div class="equipment-slots" id="dungeon-equipment-slots"></div></div><div class="equipment-preview" id="dungeon-equipment-preview"></div></div>
                 <div class="inventory-toolbar"><button class="text-button" id="dungeon-quick-equip" type="button">Quick equip</button><button class="text-button" id="dungeon-sort-inventory" type="button">Sort inventory</button><button class="text-button danger-button" id="dungeon-discard-item" type="button">Discard selected</button></div>
+                <div class="potion-use-panel"><div class="potion-use-heading"><div><span class="inventory-section-label">POTION SATCHEL</span><strong>Use potions during your quest</strong></div><kbd>P</kbd></div><div class="potion-use-list" id="dungeon-potion-use-list"></div></div>
                 <span class="inventory-section-label">BACKPACK · 27 SLOTS</span><div class="inventory-grid" id="dungeon-inventory-grid"></div>
                 <span class="inventory-section-label">HOTBAR · 9 SLOTS</span><div class="inventory-grid hotbar-grid-panel" id="dungeon-inventory-hotbar"></div>
                 <p class="inventory-tooltip" id="dungeon-inventory-tooltip" aria-live="polite">Select an item to see its details.</p>
