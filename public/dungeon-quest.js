@@ -43,11 +43,62 @@ const DEFAULT_SAVE = {
 };
 
 const ENEMY_DATA = {
-  slime: { name: "Slime", hp: 32, speed: 42, damage: 7, color: "#52d797", accent: "#b3f47c", radius: 17 },
-  skeleton: { name: "Skeleton", hp: 58, speed: 61, damage: 12, color: "#dce6ed", accent: "#71869b", radius: 17 },
-  goblin: { name: "Goblin", hp: 46, speed: 94, damage: 10, color: "#a77bf1", accent: "#ffc65a", radius: 16 },
-  mage: { name: "Dark Mage", hp: 52, speed: 48, damage: 14, color: "#6047b6", accent: "#f080bc", radius: 17 },
+  slime: { name: "Slime", hp: 32, speed: 42, damage: 7, radius: 17 },
+  skeleton: { name: "Skeleton", hp: 58, speed: 61, damage: 12, radius: 17 },
+  goblin: { name: "Goblin", hp: 46, speed: 94, damage: 10, radius: 16 },
+  mage: { name: "Dark Mage", hp: 52, speed: 48, damage: 14, radius: 17 },
 };
+
+const CHARACTER_ASSET_CONFIG = {
+  player: { file: "player.png", height: 70, scale: 1 },
+  slime: { file: "slime.png", height: 60, scale: 0.85 },
+  skeleton: { file: "skeleton.png", height: 70, scale: 1 },
+  goblin: { file: "goblin.png", height: 70, scale: 0.95 },
+  mage: { file: "dark_mage.png", height: 70, scale: 1.1 },
+  boss: { file: "stone_guardian.png", height: 140, scale: 2 },
+};
+
+function findCharacterImageBounds(image) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  let minX = canvas.width;
+  let minY = canvas.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < canvas.height; y += 1) {
+    for (let x = 0; x < canvas.width; x += 1) {
+      if (pixels[(y * canvas.width + x) * 4 + 3] < 8) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < 0 || maxY < 0) return { sx: 0, sy: 0, sw: image.naturalWidth, sh: image.naturalHeight };
+  return { sx: minX, sy: minY, sw: maxX - minX + 1, sh: maxY - minY + 1 };
+}
+
+function preloadCharacterAssets() {
+  return Object.fromEntries(Object.entries(CHARACTER_ASSET_CONFIG).map(([key, config]) => {
+    const image = new Image();
+    const asset = { ...config, image, ready: false, crop: null };
+    image.decoding = "async";
+    image.addEventListener("load", () => {
+      try {
+        asset.crop = findCharacterImageBounds(image);
+      } catch {
+        asset.crop = { sx: 0, sy: 0, sw: image.naturalWidth, sh: image.naturalHeight };
+      }
+      asset.ready = true;
+    });
+    image.src = new URL(`./assets/characters/${config.file}`, import.meta.url).href;
+    return [key, asset];
+  }));
+}
 
 const THEMES = [
   { floor: "#27385b", tile: "#34476b", tileAlt: "#304264", wall: "#17243f", edge: "#52688e", glow: "#80c8ff", accent: "#ffd267" },
@@ -280,6 +331,8 @@ export class DungeonQuest {
     this.state = "menu";
     this.animationFrame = 0;
     this.lastTime = 0;
+    this.animationTime = 0;
+    this.characterAssets = preloadCharacterAssets();
     this.keys = new Set();
     this.mouseDown = false;
     this.currentSet = null;
@@ -619,6 +672,7 @@ export class DungeonQuest {
 
   update(delta) {
     if (!this.player) return;
+    this.animationTime += delta;
     this.player.attackCooldown = Math.max(0, this.player.attackCooldown - delta);
     this.player.attackTimer = Math.max(0, this.player.attackTimer - delta);
     if (this.player.attackTimer > 0) this.player.attackElapsed += delta;
@@ -1609,39 +1663,73 @@ export class DungeonQuest {
   drawTelegraph(item) { const ctx = this.ctx; ctx.globalAlpha = 0.3 + Math.sin(item.life * 18) * 0.13; ctx.fillStyle = "#ff6c7e"; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffb1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius * (1.1 - item.life * 0.1), 0, Math.PI * 2); ctx.stroke(); }
   drawProjectile(item) { const ctx = this.ctx; ctx.fillStyle = item.color; ctx.shadowColor = item.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
 
+  drawCharacterSprite(key, x, y, height, options = {}) {
+    const asset = this.characterAssets?.[key];
+    if (!asset?.ready || !asset.crop) return false;
+    const crop = asset.crop;
+    const displayHeight = height * (options.scale || 1);
+    const displayWidth = displayHeight * crop.sw / crop.sh;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y + (options.bob || 0));
+    ctx.scale(options.flipX ? -1 : 1, 1);
+    ctx.globalAlpha = options.alpha ?? 1;
+    ctx.drawImage(asset.image, crop.sx, crop.sy, crop.sw, crop.sh, -displayWidth / 2, -displayHeight / 2, displayWidth, displayHeight);
+    ctx.restore();
+    return true;
+  }
+
   drawEnemy(enemy) {
-    if (enemy.dead) return; const ctx = this.ctx; const data = enemy.boss ? { color: "#8d6873", accent: "#f0c071" } : ENEMY_DATA[enemy.type]; ctx.save(); ctx.translate(enemy.x, enemy.y); if (enemy.hitFlash > 0) ctx.globalAlpha = 0.55; if (enemy.boss) { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = data.accent; ctx.fillRect(-26, -13, 52, 13); ctx.fillStyle = "#1f2639"; ctx.fillRect(-18, -4, 11, 7); ctx.fillRect(7, -4, 11, 7); ctx.fillStyle = "#625364"; ctx.fillRect(-34, 22, 20, 10); ctx.fillRect(14, 22, 20, 10); } else if (enemy.type === "slime") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, 3, 18, Math.PI, 0); ctx.lineTo(15, 17); ctx.quadraticCurveTo(0, 25, -15, 17); ctx.closePath(); ctx.fill(); ctx.fillStyle = "#20344f"; ctx.fillRect(-8, 0, 4, 5); ctx.fillRect(4, 0, 4, 5); } else if (enemy.type === "skeleton") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.arc(0, -7, 13, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = data.accent; ctx.fillRect(-12, 8, 24, 19); ctx.fillStyle = "#23324b"; ctx.fillRect(-7, -9, 4, 7); ctx.fillRect(4, -9, 4, 7); ctx.strokeStyle = "#71869b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-7, 15); ctx.lineTo(7, 15); ctx.stroke(); } else if (enemy.type === "goblin") { ctx.fillStyle = data.color; ctx.beginPath(); ctx.moveTo(-17, -9); ctx.lineTo(-25, -22); ctx.lineTo(-6, -15); ctx.lineTo(0, -21); ctx.lineTo(6, -15); ctx.lineTo(25, -22); ctx.lineTo(17, -9); ctx.lineTo(15, 18); ctx.lineTo(-15, 18); ctx.closePath(); ctx.fill(); ctx.fillStyle = data.accent; ctx.beginPath(); ctx.arc(-6, -1, 3, 0, Math.PI * 2); ctx.arc(7, -1, 3, 0, Math.PI * 2); ctx.fill(); } else { ctx.fillStyle = data.color; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(17, 0); ctx.lineTo(0, 22); ctx.lineTo(-17, 0); ctx.closePath(); ctx.fill(); ctx.fillStyle = data.accent; ctx.beginPath(); ctx.arc(0, -2, 5, 0, Math.PI * 2); ctx.fill(); } ctx.restore();
-    const width = enemy.boss ? 78 : 42; ctx.fillStyle = "rgba(12,18,31,0.75)"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width, 5); ctx.fillStyle = enemy.boss ? "#ff967b" : "#73e19a"; ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.radius - 17, width * clamp(enemy.hp / enemy.maxHp, 0, 1), 5); if (enemy.boss) { ctx.fillStyle = "#fff1c2"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(enemy.name, enemy.x, enemy.y - enemy.radius - 24); }
+    if (enemy.dead) return;
+    const spriteKey = enemy.boss ? "boss" : enemy.type;
+    const sprite = CHARACTER_ASSET_CONFIG[spriteKey];
+    if (!sprite) return;
+    let bob = 0;
+    let animationScale = 1;
+    if (enemy.type === "slime") {
+      bob = Math.abs(Math.sin(enemy.phase * 6)) * 1.5;
+      animationScale = 1 + Math.sin(enemy.phase * 6) * 0.035;
+    } else if (enemy.type === "skeleton") {
+      bob = Math.sin(enemy.phase * 7) * 1.3;
+    } else if (enemy.type === "goblin") {
+      bob = Math.sin(enemy.phase * 11) * 2;
+    } else if (enemy.type === "mage") {
+      bob = Math.sin(enemy.phase * 2.4) * 3;
+    } else if (enemy.boss) {
+      bob = Math.sin(enemy.phase * 1.5) * 1.2;
+    }
+    const displayHeight = sprite.height * sprite.scale * animationScale;
+    const alpha = enemy.hitFlash > 0 ? 0.55 : 1;
+    if (!this.drawCharacterSprite(spriteKey, enemy.x, enemy.y, displayHeight, { bob, alpha })) return;
+
+    const ctx = this.ctx;
+    const width = enemy.boss ? 78 : 42;
+    const barY = enemy.y + bob - displayHeight / 2 - 10;
+    ctx.fillStyle = "rgba(12,18,31,0.75)";
+    ctx.fillRect(enemy.x - width / 2, barY, width, 5);
+    ctx.fillStyle = enemy.boss ? "#ff967b" : "#73e19a";
+    ctx.fillRect(enemy.x - width / 2, barY, width * clamp(enemy.hp / enemy.maxHp, 0, 1), 5);
+    if (enemy.boss) {
+      ctx.fillStyle = "#fff1c2";
+      ctx.font = "900 12px Trebuchet MS";
+      ctx.textAlign = "center";
+      ctx.fillText(enemy.name, enemy.x, barY - 7);
+    }
   }
 
   drawPlayer() {
-    const ctx = this.ctx;
     const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0;
     if (blink) return;
-    const armor = this.save.inventory?.equipment?.chestplate;
-    const armorColor = armor ? ({ Common: "#a9785c", Uncommon: "#9daab8", Rare: "#f4c85f", Epic: "#75b9ff", Legendary: "#db8cff" }[armor.rarity] || "#4b86ef") : "#4b86ef";
-    ctx.save();
-    ctx.translate(this.player.x, this.player.y);
+    const moving = Boolean(this.player.movementVector);
+    const bob = moving ? Math.sin(this.animationTime * 10) * 2.2 : Math.sin(this.animationTime * 2.4) * 1;
+    const breathing = moving ? 1 : 1 + Math.sin(this.animationTime * 2.4) * 0.018;
+    if (!this.drawCharacterSprite("player", this.player.x, this.player.y, CHARACTER_ASSET_CONFIG.player.height * breathing, { bob, flipX: this.player.visualFacing === "left" })) return;
 
     // Flip only the hero artwork. The sword is drawn independently so its eight-way
     // attack direction never gets coupled to the character's left/right flip.
+    const ctx = this.ctx;
     ctx.save();
-    ctx.scale(this.player.visualFacing === "left" ? -1 : 1, 1);
-    ctx.fillStyle = armorColor;
-    ctx.beginPath();
-    ctx.arc(0, 0, 17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = armor ? "#dcecff" : "#83c9ff";
-    ctx.beginPath();
-    ctx.arc(0, -7, 12, Math.PI, 0);
-    ctx.fill();
-    ctx.fillStyle = "#203a62";
-    ctx.fillRect(-8, -4, 4, 5);
-    ctx.fillRect(4, -4, 4, 5);
-    ctx.fillStyle = this.save.inventory?.equipment?.boots ? "#ffe9a2" : "#ffd45e";
-    ctx.fillRect(-14, 13, 28, 5);
-    ctx.restore();
-
+    ctx.translate(this.player.x, this.player.y);
     this.drawSword();
     ctx.restore();
   }
