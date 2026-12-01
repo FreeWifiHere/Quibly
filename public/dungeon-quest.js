@@ -660,13 +660,15 @@ export class DungeonQuest {
         }
       } else {
         const shouldRush = enemy.type === "goblin" && distanceToPlayer < 230;
-        if (distanceToPlayer > 48 || shouldRush) {
+        const contactRange = enemy.radius + this.player.radius + 9;
+        if (distanceToPlayer > contactRange || shouldRush) {
           const speed = shouldRush && enemy.dash <= 0 ? enemy.speed * 1.45 : enemy.speed;
           this.moveEntity(enemy, Math.cos(direction) * speed * delta, Math.sin(direction) * speed * delta);
           if (shouldRush && enemy.dash <= 0) enemy.dash = 1.1;
         }
         enemy.dash = Math.max(0, enemy.dash - delta);
-        if (distanceToPlayer < enemy.radius + this.player.radius + 9 && enemy.cooldown <= 0) { enemy.cooldown = enemy.type === "slime" ? 1.2 : 0.92; this.damagePlayer(enemy.damage); }
+        const contactDistance = distance(enemy, this.player);
+        if (contactDistance <= contactRange && enemy.cooldown <= 0) { enemy.cooldown = enemy.type === "slime" ? 1.2 : 0.92; this.damagePlayer(enemy.damage); }
       }
     }
     for (const telegraph of this.telegraphs) {
