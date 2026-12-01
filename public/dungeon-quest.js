@@ -179,6 +179,15 @@ function angleBetween(a, b) {
   return Math.atan2(b.y - a.y, b.x - a.x);
 }
 
+function fisherYates(items) {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
 function normalizeSave(value) {
   if (!value || typeof value !== "object") value = {};
   const equipment = Array.isArray(value.unlockedEquipment) ? value.unlockedEquipment.filter((item) => item && typeof item === "object" && item.id && item.name) : [];
@@ -215,22 +224,45 @@ function loadSave() {
   }
 }
 
+function questionChoiceText(choice) {
+  if (choice && typeof choice === "object") return String(choice.text ?? choice.answer ?? choice.value ?? "");
+  return String(choice ?? "");
+}
+
+function makeQuestionRecord(item, index) {
+  const id = `question-${index}`;
+  const answer = String(item.answer);
+  const rawChoices = Array.isArray(item.options) ? item.options : [];
+  const choices = [];
+  const seen = new Set();
+  let correctAnswerId = "";
+  rawChoices.forEach((rawChoice) => {
+    const text = questionChoiceText(rawChoice);
+    const normalizedText = text.trim().toLowerCase();
+    if (!text || seen.has(normalizedText)) return;
+    seen.add(normalizedText);
+    const isCorrect = !correctAnswerId && normalizedText === answer.trim().toLowerCase();
+    const choice = { id: isCorrect ? `${id}-correct` : `${id}-choice-${choices.length}`, text };
+    choices.push(choice);
+    if (isCorrect) correctAnswerId = choice.id;
+  });
+  if (!correctAnswerId) {
+    correctAnswerId = `${id}-correct`;
+    choices.push({ id: correctAnswerId, text: answer });
+  }
+  return { id, question: String(item.question), answer, explanation: String(item.explanation || "That answer is supported by your notes."), choices, correctAnswerId };
+}
+
 function readQuestions(studySet) {
   const generated = studySet?.game?.questions;
-  if (Array.isArray(generated) && generated.length) {
-    return generated.filter((item) => item && item.question && item.answer).map((item) => ({
-      question: String(item.question), answer: String(item.answer), explanation: String(item.explanation || "That answer is supported by your notes."), options: Array.isArray(item.options) ? item.options.map(String).filter(Boolean) : [],
-    }));
-  }
+  if (Array.isArray(generated) && generated.length) return generated.filter((item) => item && item.question && item.answer).map(makeQuestionRecord);
 
   const sentences = String(studySet?.notes || "").split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length > 18);
   const facts = sentences.length ? sentences : [String(studySet?.notes || "Review the key ideas in this study set.")];
   return facts.slice(0, 6).map((fact, index) => {
     const distractors = facts.filter((_, factIndex) => factIndex !== index).slice(0, 2);
     while (distractors.length < 2) distractors.push("That idea is not in this study set.");
-    return {
-      question: `Which statement is found in your notes?`, answer: fact, explanation: "That sentence comes directly from the selected study set.", options: [fact, ...distractors].sort(() => Math.random() - 0.5),
-    };
+    return makeQuestionRecord({ question: "Which statement is found in your notes?", answer: fact, explanation: "That sentence comes directly from the selected study set.", options: [fact, ...distractors] }, index);
   });
 }
 
@@ -249,7 +281,7 @@ export class DungeonQuest {
     this.currentSet = null;
     this.questions = [];
     this.questionCursor = 0;
-    this.reviewQueue = [];
+    this.questionDeck = [];
     this.questionSession = null;
     this.pendingResultAction = null;
     this.floor = 1;
@@ -336,7 +368,7 @@ export class DungeonQuest {
     this.soundToggle.addEventListener("change", () => { this.save.settings.muted = !this.soundToggle.checked; this.persist(); });
     this.options.addEventListener("click", (event) => {
       const option = event.target.closest("button[data-answer]");
-      if (option) this.answerQuestion(Number(option.dataset.answer), option);
+      if (option) this.answerQuestion(option.dataset.answer, option);
     });
     this.questionContinue.addEventListener("click", () => this.continueQuestion());
     window.addEventListener("mouseup", () => { this.mouseDown = false; });
@@ -402,8 +434,7 @@ export class DungeonQuest {
     this.save = loadSave();
     this.floor = 1;
     this.level = getProgress().level;
-    this.questionCursor = 0;
-    this.reviewQueue = [];
+    this.resetQuestionDeck();
     this.tutorialStep = this.save.tutorialComplete ? 5 : 0;
     recordGamePlayed();
     this.dispatchProgress();
@@ -979,6 +1010,16 @@ export class DungeonQuest {
     this.setTip("Move closer to a chest, shrine, or blue portal to interact.");
   }
 
+  resetQuestionDeck() {
+    this.questionDeck = fisherYates(this.questions);
+    this.questionCursor = 0;
+  }
+
+  nextQuestion() {
+    if (!this.questionDeck.length || this.questionCursor >= this.questionDeck.length) this.resetQuestionDeck();
+    return this.questionDeck[this.questionCursor++];
+  }
+
   beginRoomTransition() {
     if (this.state !== "playing" || !this.exit?.unlocked) return;
     this.resetGameplayInput();
@@ -992,29 +1033,31 @@ export class DungeonQuest {
   askQuestion(context, target) {
     if (this.state !== "playing") return;
     this.resetGameplayInput();
-    const question = this.reviewQueue.length && this.questionCursor % 3 === 0 ? this.reviewQueue.shift() : this.questions[this.questionCursor++ % this.questions.length];
-    const options = [...new Set([...(question.options || []), question.answer])].slice(0, 4);
-    while (options.length < 2) options.push("Try checking the notes again.");
-    this.questionSession = { question, target, answered: false, options };
+    const question = this.nextQuestion();
+    const choices = [...question.choices];
+    while (choices.length < 2) choices.push({ id: `${question.id}-fallback-${choices.length}`, text: "Try checking the notes again." });
+    const shuffledChoices = fisherYates(choices);
+    this.questionSession = { question, target, answered: false, choices: shuffledChoices, correctAnswerId: question.correctAnswerId };
     this.questionContext.textContent = context;
     this.questionTitle.textContent = context === "STUDY SPELL" ? "Answer to unleash your spell" : context === "EXIT PORTAL" ? "Answer to open the next floor" : "Answer to continue your quest";
     this.questionText.textContent = question.question;
     this.questionFeedback.textContent = "";
     this.questionContinue.hidden = true;
     this.options.innerHTML = "";
-    options.forEach((option, index) => { const button = document.createElement("button"); button.type = "button"; button.className = "dungeon-option"; button.dataset.answer = index; button.textContent = option; this.options.appendChild(button); });
+    shuffledChoices.forEach((choice) => { const button = document.createElement("button"); button.type = "button"; button.className = "dungeon-option"; button.dataset.answer = choice.id; button.textContent = choice.text; this.options.appendChild(button); });
     this.state = "question";
     this.showOnly("question");
     this.options.querySelector("button")?.focus();
   }
 
-  answerQuestion(index, selectedButton) {
+  answerQuestion(answerId, selectedButton) {
     if (!this.questionSession || this.questionSession.answered) return;
-    this.questionSession.answered = true;
     const session = this.questionSession;
-    const selected = session.options[index];
-    const correct = selected.trim().toLowerCase() === session.question.answer.trim().toLowerCase();
-    [...this.options.children].forEach((button) => { button.disabled = true; if (button.textContent.trim().toLowerCase() === session.question.answer.trim().toLowerCase()) button.classList.add("correct"); });
+    const selected = session.choices.find((choice) => choice.id === answerId);
+    if (!selected) return;
+    session.answered = true;
+    const correct = selected.id === session.correctAnswerId;
+    [...this.options.children].forEach((button) => { button.disabled = true; if (button.dataset.answer === session.correctAnswerId) button.classList.add("correct"); });
     if (correct) {
       selectedButton.classList.add("correct");
       const result = recordCorrectAnswer();
@@ -1027,7 +1070,6 @@ export class DungeonQuest {
       if (session.target.type === "spell") this.setTip("Your study spell is ready. Continue to unleash it.");
     } else {
       selectedButton.classList.add("incorrect");
-      this.reviewQueue.push(session.question);
       this.questionFeedback.textContent = `Good try. The answer is: ${session.question.answer}. ${session.question.explanation}`;
       this.questionFeedback.className = "dungeon-question-feedback is-wrong";
       this.playSound(110, 0.08);
