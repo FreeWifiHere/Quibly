@@ -366,13 +366,6 @@ export class DungeonQuest {
     this.discardItemButton?.addEventListener("click", () => this.discardSelectedItem());
     this.settingsButton.addEventListener("click", () => { this.stateBeforeModal = "paused"; this.state = "settings"; this.updateSettingsUI(); this.showOnly("settings"); });
     this.settingsClose.addEventListener("click", () => this.closeModal());
-    this.hotbar?.addEventListener("click", (event) => {
-      const potionSlot = event.target.closest(".quick-use-hotbar-slot");
-      if (!potionSlot) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.usePotion();
-    });
     this.resultButton.addEventListener("click", () => this.continueResult());
     this.backButton.addEventListener("click", () => this.close());
     this.soundToggle.addEventListener("change", () => { this.save.settings.muted = !this.soundToggle.checked; this.persist(); });
@@ -1397,6 +1390,12 @@ export class DungeonQuest {
     slot.disabled = potionCount === 0;
     slot.setAttribute("aria-disabled", String(potionCount === 0));
     slot.setAttribute("aria-label", potionCount ? `Use health potion. ${potionCount} remaining.` : "No health potions available.");
+    slot.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || slot.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.usePotion();
+    });
     const icon = document.createElement("span");
     icon.className = "item-icon";
     icon.innerHTML = this.itemIcon(displayItem, 40);
