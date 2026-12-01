@@ -1000,7 +1000,8 @@ export class DungeonQuest {
   }
 
   usePotion() {
-    if (this.state !== "playing" || this.player.potionCooldown > 0) return;
+    if (this.state !== "playing") return;
+    if (this.player.potionCooldown > 0) { this.setTip("Your potion is still cooling down."); return; }
     const selected = this.getQuickUsePotionSlot();
     if (!selected) { this.setTip("Open Inventory and choose a potion in Quick Use first."); return; }
     this.consumeItem(selected.container, selected.index);
@@ -1344,9 +1345,18 @@ export class DungeonQuest {
       const selected = item.uid === this.save.inventory.quickUsePotionUid;
       row.className = `potion-use-row rarity-${item.rarity.toLowerCase()}${selected ? " is-selected" : ""}`;
       const icon = document.createElement("span");
-      icon.className = "potion-use-icon";
+      icon.className = "potion-use-icon potion-use-icon-button";
       icon.innerHTML = this.itemIcon(item, 34);
-      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("role", "button");
+      icon.setAttribute("tabindex", "0");
+      icon.setAttribute("aria-label", `${selected ? "Use" : "Choose"} ${item.name}`);
+      const activatePotion = () => selected ? this.consumeItem(container, index) : this.selectQuickUsePotion(container, index);
+      icon.addEventListener("click", activatePotion);
+      icon.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        activatePotion();
+      });
       const copy = document.createElement("span");
       copy.className = "potion-use-copy";
       const name = document.createElement("strong");
@@ -1357,10 +1367,10 @@ export class DungeonQuest {
       const choose = document.createElement("button");
       choose.type = "button";
       choose.className = "text-button potion-use-button";
-      choose.textContent = selected ? "Selected" : "Choose";
-      choose.setAttribute("aria-label", `${selected ? "Selected" : "Choose"} ${item.name} for quick use`);
+      choose.textContent = selected ? "Use now" : "Choose";
+      choose.setAttribute("aria-label", `${selected ? "Use" : "Choose"} ${item.name} ${selected ? "now" : "for quick use"}`);
       choose.setAttribute("aria-pressed", String(selected));
-      choose.addEventListener("click", () => this.selectQuickUsePotion(container, index));
+      choose.addEventListener("click", () => selected ? this.consumeItem(container, index) : this.selectQuickUsePotion(container, index));
       row.append(icon, copy, choose);
       this.potionUseList.appendChild(row);
     });
