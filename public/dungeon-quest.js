@@ -814,7 +814,8 @@ export class DungeonQuest {
     const currentChest = this.nearbyChest;
     const candidates = this.chests
       .filter((chest) => {
-        if (chest.opened) return false;
+        const hasRemainingLoot = Array.isArray(chest.contents) && chest.contents.some(Boolean);
+        if (chest.opened && !hasRemainingLoot) return false;
         const radius = chest === currentChest ? CHEST_INTERACTION_RADIUS + 8 : CHEST_INTERACTION_RADIUS;
         return distance(chest, this.player) <= radius;
       })
@@ -958,7 +959,10 @@ export class DungeonQuest {
   interact() {
     if (this.state !== "playing") return;
     const interaction = this.getNearestInteraction();
-    if (interaction?.type === "chest") { this.askQuestion("STUDY CHEST", interaction.target); this.tutorialStep = Math.max(this.tutorialStep, 3); return; }
+    if (interaction?.type === "chest") {
+      if (interaction.target.opened) { this.openChest(interaction.target); return; }
+      this.askQuestion("STUDY CHEST", interaction.target); this.tutorialStep = Math.max(this.tutorialStep, 3); return;
+    }
     if (interaction?.type === "shrine") { this.askQuestion("ARCANE SHRINE", interaction.target); return; }
     if (interaction?.type === "exit") { this.beginRoomTransition(); return; }
     if (this.exit && distance(this.exit, this.player) < 78 && !this.exit.unlocked) {
