@@ -366,6 +366,13 @@ export class DungeonQuest {
     this.settingsButton.addEventListener("click", () => { this.stateBeforeModal = "paused"; this.state = "settings"; this.updateSettingsUI(); this.showOnly("settings"); });
     this.settingsClose.addEventListener("click", () => this.closeModal());
     this.potionButton.addEventListener("click", () => this.usePotion());
+    this.hotbar?.addEventListener("click", (event) => {
+      const potionSlot = event.target.closest(".quick-use-hotbar-slot");
+      if (!potionSlot) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.usePotion();
+    });
     this.resultButton.addEventListener("click", () => this.continueResult());
     this.backButton.addEventListener("click", () => this.close());
     this.soundToggle.addEventListener("change", () => { this.save.settings.muted = !this.soundToggle.checked; this.persist(); });
@@ -1390,7 +1397,6 @@ export class DungeonQuest {
     icon.className = "item-icon";
     icon.innerHTML = this.itemIcon(selected.item, 40);
     slot.appendChild(icon);
-    slot.addEventListener("click", () => this.usePotion());
     this.hotbar.appendChild(slot);
   }
 
@@ -1450,7 +1456,7 @@ export class DungeonQuest {
   updateInventoryTooltip(item) { if (this.inventoryTooltip) this.inventoryTooltip.textContent = this.itemTooltip(item); if (this.chestTooltip) this.chestTooltip.textContent = this.itemTooltip(item); }
   selectHotbar(index) { this.save.inventory.selectedHotbar = (index + HOTBAR_SIZE) % HOTBAR_SIZE; this.renderHotbar(); this.updateHud(); this.persist(); }
   getPotionCount() { return [...this.save.inventory.main, ...this.save.inventory.hotbar].reduce((count, item) => count + (item?.kind === "consumable" && item.slot === "potion" ? item.quantity : 0), 0); }
-  consumeItem(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "consumable") return; if (item.heal && this.player.hp >= this.player.maxHp) { this.setTip("Your health is already full."); return; } if (this.player.potionCooldown > 0) return; if (item.heal) { this.player.hp = Math.min(this.player.maxHp, this.player.hp + item.heal); this.setTip(`${item.name} restored ${item.heal} HP.`); } if (item.strength) { this.potionEffects.strength = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } if (item.speedBonus) { this.potionEffects.speed = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } item.quantity -= 1; if (item.quantity <= 0) this.setSlotData(container, index, null); this.player.potionCooldown = 0.7; this.applyEquipment(); this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); }
+  consumeItem(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "consumable") return; if (item.heal && this.player.hp >= this.player.maxHp) { this.setTip(`${item.name} cannot be used while your health is full.`); return; } if (this.player.potionCooldown > 0) { this.setTip("Your potion is still cooling down."); return; } if (item.heal) { this.player.hp = Math.min(this.player.maxHp, this.player.hp + item.heal); this.setTip(`${item.name} restored ${item.heal} HP.`); } if (item.strength) { this.potionEffects.strength = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } if (item.speedBonus) { this.potionEffects.speed = item.duration; this.setTip(`${item.name} active for ${item.duration} seconds.`); } item.quantity -= 1; if (item.quantity <= 0) this.setSlotData(container, index, null); this.player.potionCooldown = 0.7; this.applyEquipment(); this.burst(this.player.x, this.player.y, "#78e69e", 16); this.persist(); this.playSound(520, 0.08); }
 
   getGearTier(room = this.floor) { if (room >= 21) return "mythic"; if (room >= 16) return "diamond"; if (room >= 11) return "golden"; if (room >= 6) return "iron"; return room >= 2 ? "stone" : "wooden"; }
   getChestTier() { if (this.floor >= 21) return "Legendary"; if (this.floor >= 16) return "Epic"; if (this.floor >= 11) return "Rare"; return this.floor >= 6 ? "Rare" : "Common"; }
