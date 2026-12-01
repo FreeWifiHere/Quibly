@@ -388,6 +388,7 @@ const dungeonQuest = new DungeonQuest({
   chestTitle: document.querySelector("#dungeon-chest-title"),
   chestClose: document.querySelector("#dungeon-chest-close"),
   chestDone: document.querySelector("#dungeon-chest-done"),
+  takeAllButton: document.querySelector("#dungeon-take-all"),
   quickEquipButton: document.querySelector("#dungeon-quick-equip"),
   sortInventoryButton: document.querySelector("#dungeon-sort-inventory"),
   discardItemButton: document.querySelector("#dungeon-discard-item"),
