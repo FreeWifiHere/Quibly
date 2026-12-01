@@ -124,7 +124,7 @@ function normalizeItem(value) {
 }
 
 function emptyInventory() {
-  return { main: Array(INVENTORY_SIZE).fill(null), hotbar: Array(HOTBAR_SIZE).fill(null), equipment: { helmet: null, chestplate: null, leggings: null, boots: null, weapon: null }, selectedHotbar: 0 };
+  return { main: Array(INVENTORY_SIZE).fill(null), hotbar: Array(HOTBAR_SIZE).fill(null), equipment: { helmet: null, chestplate: null, leggings: null, boots: null, weapon: null }, selectedHotbar: 0, quickUsePotionUid: null };
 }
 
 function createDefaultInventory(value) {
@@ -153,6 +153,9 @@ function normalizeInventory(value, legacyValue) {
   });
   if (!inventory.equipment.weapon && !inventory.main.some((item) => item?.id === "wooden-sword") && !inventory.hotbar.some((item) => item?.id === "wooden-sword")) inventory.equipment.weapon = makeItem("wooden-sword");
   inventory.selectedHotbar = clamp(integer(source.selectedHotbar), 0, HOTBAR_SIZE - 1);
+  const potionItems = [...inventory.main, ...inventory.hotbar].filter((item) => item?.kind === "consumable" && item.slot === "potion" && item.quantity > 0);
+  const savedPotionUid = typeof source.quickUsePotionUid === "string" ? source.quickUsePotionUid : "";
+  inventory.quickUsePotionUid = potionItems.some((item) => item.uid === savedPotionUid) ? savedPotionUid : potionItems[0]?.uid || null;
   return inventory;
 }
 
@@ -998,9 +1001,29 @@ export class DungeonQuest {
 
   usePotion() {
     if (this.state !== "playing" || this.player.potionCooldown > 0) return;
-    const slot = this.save.inventory.hotbar[this.save.inventory.selectedHotbar];
-    if (!slot || slot.kind !== "consumable" || slot.slot !== "potion") { this.setTip("Open Inventory and use a potion from the Potion Satchel, or place one in your hotbar."); return; }
-    this.consumeItem("hotbar", this.save.inventory.selectedHotbar);
+    const selected = this.getQuickUsePotionSlot();
+    if (!selected) { this.setTip("Open Inventory and choose a potion in Quick Use first."); return; }
+    this.consumeItem(selected.container, selected.index);
+  }
+
+  getPotionSlots() {
+    const slots = [];
+    ["main", "hotbar"].forEach((container) => this.save.inventory[container].forEach((item, index) => {
+      if (item?.kind === "consumable" && item.slot === "potion" && item.quantity > 0) slots.push({ container, index, item });
+    }));
+    return slots;
+  }
+
+  getQuickUsePotionSlot() {
+    return this.getPotionSlots().find(({ item }) => item.uid === this.save.inventory.quickUsePotionUid) || null;
+  }
+
+  selectQuickUsePotion(container, index) {
+    const item = this.getSlotData(container, index);
+    if (!item || item.kind !== "consumable" || item.slot !== "potion") return;
+    this.save.inventory.quickUsePotionUid = item.uid;
+    this.persist();
+    this.setTip(`${item.name} selected for Quick Use. Press P or click Use.`);
   }
 
   interact() {
@@ -1318,7 +1341,8 @@ export class DungeonQuest {
     }
     potionSlots.forEach(({ container, index, item }) => {
       const row = document.createElement("div");
-      row.className = `potion-use-row rarity-${item.rarity.toLowerCase()}`;
+      const selected = item.uid === this.save.inventory.quickUsePotionUid;
+      row.className = `potion-use-row rarity-${item.rarity.toLowerCase()}${selected ? " is-selected" : ""}`;
       const icon = document.createElement("span");
       icon.className = "potion-use-icon";
       icon.innerHTML = this.itemIcon(item, 34);
@@ -1330,13 +1354,14 @@ export class DungeonQuest {
       const effect = document.createElement("small");
       effect.textContent = item.heal ? `Restores ${item.heal} HP · ×${item.quantity}` : `${item.description} · ×${item.quantity}`;
       copy.append(name, effect);
-      const use = document.createElement("button");
-      use.type = "button";
-      use.className = "text-button potion-use-button";
-      use.textContent = "Use";
-      use.setAttribute("aria-label", `Use ${item.name}`);
-      use.addEventListener("click", () => this.consumeItem(container, index));
-      row.append(icon, copy, use);
+      const choose = document.createElement("button");
+      choose.type = "button";
+      choose.className = "text-button potion-use-button";
+      choose.textContent = selected ? "Selected" : "Choose";
+      choose.setAttribute("aria-label", `${selected ? "Selected" : "Choose"} ${item.name} for quick use`);
+      choose.setAttribute("aria-pressed", String(selected));
+      choose.addEventListener("click", () => this.selectQuickUsePotion(container, index));
+      row.append(icon, copy, choose);
       this.potionUseList.appendChild(row);
     });
   }
@@ -1442,6 +1467,12 @@ export class DungeonQuest {
     this.levelValue.textContent = getProgress().level;
     this.energyBar.style.width = `${this.player.energy}%`;
     this.potionsValue.textContent = this.getPotionCount();
+    const quickUsePotion = this.getQuickUsePotionSlot();
+    if (this.potionButton) {
+      this.potionButton.disabled = !quickUsePotion;
+      this.potionButton.title = quickUsePotion ? `Use ${quickUsePotion.item.name}` : "Choose a potion in Inventory > Quick Use";
+      this.potionButton.setAttribute("aria-label", quickUsePotion ? `Use ${quickUsePotion.item.name}` : "Choose a potion in Quick Use");
+    }
     this.renderHotbar();
     if (this.roomTitle) this.roomTitle.textContent = this.roomSpec?.title || `Room ${this.floor}`;
     if (this.roomObjective) this.roomObjective.textContent = cleared ? "Exit unlocked · press E at the blue door" : this.roomSpec?.objective || "Defeat every wave";
