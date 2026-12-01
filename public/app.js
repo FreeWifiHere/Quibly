@@ -351,7 +351,6 @@ const dungeonQuest = new DungeonQuest({
   inventoryButton: document.querySelector("#dungeon-inventory-button"),
   inventoryClose: document.querySelector("#dungeon-inventory-close"),
   settingsClose: document.querySelector("#dungeon-settings-close"),
-  potionButton: document.querySelector("#dungeon-potion-button"),
   resultButton: document.querySelector("#dungeon-result-button"),
   soundToggle: document.querySelector("#dungeon-sound-toggle"),
   questionContext: document.querySelector("#dungeon-question-context"),

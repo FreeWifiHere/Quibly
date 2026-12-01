@@ -365,7 +365,6 @@ export class DungeonQuest {
     this.discardItemButton?.addEventListener("click", () => this.discardSelectedItem());
     this.settingsButton.addEventListener("click", () => { this.stateBeforeModal = "paused"; this.state = "settings"; this.updateSettingsUI(); this.showOnly("settings"); });
     this.settingsClose.addEventListener("click", () => this.closeModal());
-    this.potionButton.addEventListener("click", () => this.usePotion());
     this.hotbar?.addEventListener("click", (event) => {
       const potionSlot = event.target.closest(".quick-use-hotbar-slot");
       if (!potionSlot) return;
@@ -1499,12 +1498,6 @@ export class DungeonQuest {
     this.levelValue.textContent = getProgress().level;
     this.energyBar.style.width = `${this.player.energy}%`;
     this.potionsValue.textContent = this.getPotionCount();
-    const quickUsePotion = this.getQuickUsePotionSlot();
-    if (this.potionButton) {
-      this.potionButton.disabled = !quickUsePotion;
-      this.potionButton.title = quickUsePotion ? `Use ${quickUsePotion.item.name}` : "Choose a potion in Inventory > Quick Use";
-      this.potionButton.setAttribute("aria-label", quickUsePotion ? `Use ${quickUsePotion.item.name}` : "Choose a potion in Quick Use");
-    }
     this.renderHotbar();
     if (this.roomTitle) this.roomTitle.textContent = this.roomSpec?.title || `Room ${this.floor}`;
     if (this.roomObjective) this.roomObjective.textContent = cleared ? "Exit unlocked · press E at the blue door" : this.roomSpec?.objective || "Defeat every wave";
