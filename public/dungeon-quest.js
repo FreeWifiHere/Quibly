@@ -155,8 +155,9 @@ function normalizeInventory(value, legacyValue) {
 }
 
 function normalizeChestState(value) {
-  if (!value || typeof value !== "object") return { opened: false, contents: [] };
-  return { opened: Boolean(value.opened), contents: Array.isArray(value.contents) ? value.contents.map(normalizeItem).filter(Boolean) : [] };
+  if (!value || typeof value !== "object") return { opened: false, contents: Array(9).fill(null) };
+  const sourceContents = Array.isArray(value.contents) ? value.contents : [];
+  return { opened: Boolean(value.opened), contents: Array.from({ length: 9 }, (_, index) => normalizeItem(sourceContents[index])) };
 }
 
 function integer(value, fallback = 0) {
@@ -283,6 +284,8 @@ export class DungeonQuest {
     this.activeChest = null;
     this.dragSlot = null;
     this.selectedInventorySlot = null;
+    this.rewardEventSerial = 0;
+    this.recentRewardEvents = new Set();
     this.potionEffects = { strength: 0, speed: 0 };
     this.audioContext = null;
     this.bindEvents();
@@ -684,11 +687,12 @@ export class DungeonQuest {
       if (drop.type === "coin") {
         drop.pickedUp = true;
         this.save.coins += drop.amount;
+        this.notifyRewardAdded(makeItem("coin-pouch", drop.amount), drop.amount, { key: `drop:${drop.id}:coin` });
         this.setTip(`+${drop.amount} coins picked up.`);
         this.persist();
         continue;
       }
-      const remaining = this.addItem(drop.item, false);
+      const remaining = this.addItem(drop.item, false, { key: `drop:${drop.id}:${this.rewardEventSerial += 1}` });
       if (remaining) {
         drop.item = remaining;
         if (!drop.warned) { drop.warned = true; this.setTip("Your inventory is full. The loot will stay on the ground."); }
@@ -712,11 +716,11 @@ export class DungeonQuest {
 
   dropItem(x, y, item) {
     if (!item) return;
-    this.loot.push({ x, y, type: "item", item, age: 0, warned: false, pickedUp: false });
+    this.loot.push({ id: `drop-${Date.now()}-${itemSerial += 1}`, x, y, type: "item", item, age: 0, warned: false, pickedUp: false });
   }
 
   dropCoin(x, y, amount) {
-    this.loot.push({ x, y, type: "coin", amount, age: 0, pickedUp: false });
+    this.loot.push({ id: `drop-${Date.now()}-${itemSerial += 1}`, x, y, type: "coin", amount, age: 0, pickedUp: false });
   }
 
   dropEnemyLoot(enemy) {
@@ -1089,6 +1093,59 @@ export class DungeonQuest {
   itemLabel(item) { if (!item) return "Empty slot"; const stats = item.damage ? ` · ${item.damage} damage` : item.defense ? ` · ${item.defense} defense` : item.heal ? ` · heals ${item.heal}` : ""; return `${item.name} · ${item.rarity}${stats}${item.quantity > 1 ? ` · ${item.quantity}` : ""}`; }
   itemTooltip(item) { if (!item) return "Select an item to see its details."; const lines = [`${item.name} · ${item.rarity}`, item.damage ? `${item.damage} attack damage` : "", item.defense ? `${item.defense} defense` : "", item.speedBonus ? `+${Math.round(item.speedBonus * 100)}% movement speed` : "", item.heal ? `Restores ${item.heal} HP` : "", item.strength ? `+${item.strength} attack for ${item.duration}s` : "", item.description].filter(Boolean); return lines.join(" · "); }
 
+  itemCategoryLabel(item) {
+    if (item.slot === "weapon") return "Weapon";
+    if (item.kind === "equipment") return "Armor";
+    if (item.kind === "consumable") return "Consumable";
+    if (item.kind === "material") return "Material";
+    if (item.kind === "currency") return "Currency";
+    return "Reward";
+  }
+
+  showRewardNotification(item, quantity = 1, rewardContext = {}) {
+    const canonical = normalizeItem(item);
+    const amount = integer(quantity, 0);
+    if (!canonical || amount <= 0 || !this.rewardToastStack) return;
+    const eventKey = rewardContext.key ? String(rewardContext.key) : "";
+    if (eventKey && this.recentRewardEvents.has(eventKey)) return;
+    if (eventKey) {
+      this.recentRewardEvents.add(eventKey);
+      window.setTimeout(() => this.recentRewardEvents.delete(eventKey), 4600);
+    }
+
+    const rarity = RARITY[canonical.rarity] ? canonical.rarity : "Common";
+    const toast = document.createElement("article");
+    toast.className = `dungeon-reward-toast is-${rarity.toLowerCase()}`;
+    toast.setAttribute("role", "status");
+    const icon = document.createElement("span");
+    icon.className = "reward-toast-icon";
+    icon.textContent = this.itemGlyph(canonical);
+    icon.setAttribute("aria-hidden", "true");
+    const copy = document.createElement("span");
+    copy.className = "reward-toast-copy";
+    const kicker = document.createElement("small");
+    kicker.className = "reward-toast-kicker";
+    kicker.textContent = "ITEM ACQUIRED";
+    const name = document.createElement("strong");
+    name.className = "reward-toast-name";
+    name.textContent = canonical.name;
+    const meta = document.createElement("span");
+    meta.className = "reward-toast-meta";
+    meta.textContent = `${rarity} · ${this.itemCategoryLabel(canonical)}`;
+    copy.append(kicker, name, meta);
+    const count = document.createElement("strong");
+    count.className = "reward-toast-quantity";
+    count.textContent = `×${amount}`;
+    toast.append(icon, copy, count);
+    this.rewardToastStack.appendChild(toast);
+    window.setTimeout(() => toast.classList.add("is-leaving"), 4000);
+    window.setTimeout(() => toast.remove(), 4240);
+  }
+
+  notifyRewardAdded(item, quantity, rewardContext = {}) {
+    if (integer(quantity, 0) > 0) this.showRewardNotification(item, quantity, rewardContext);
+  }
+
   renderSlot(root, container, index, item, tooltipRoot) {
     if (!root) return;
     const slot = document.createElement("button"); slot.type = "button"; slot.className = `inventory-slot ${item ? `rarity-${item.rarity.toLowerCase()}` : "is-empty"}`; slot.dataset.container = container; slot.dataset.index = index; slot.draggable = Boolean(item); slot.setAttribute("aria-label", `${this.itemLabel(item)}${container === "chest" && item ? " · Click to take" : ""}`); slot.title = this.itemTooltip(item);
@@ -1138,14 +1195,15 @@ export class DungeonQuest {
   sameStack(first, second) { return first && second && first.id === second.id && first.rarity === second.rarity && first.kind !== "equipment"; }
   findEmptySlot(container) { const slots = container === "equipment" ? EQUIPMENT_SLOTS : container === "chest" ? Array.from({ length: 9 }, (_, index) => index) : this.save.inventory[container].map((_, index) => index); return slots.find((index) => !this.getSlotData(container, index)); }
 
-  addItem(item, persistAfter = true) {
+  addItem(item, persistAfter = true, rewardContext = {}) {
     if (!item) return null;
     const incoming = normalizeItem(item);
     if (!incoming) return item;
-    if (incoming.kind === "currency") { this.save.coins += incoming.quantity; if (persistAfter) this.persist(); return null; }
+    if (incoming.kind === "currency") { this.save.coins += incoming.quantity; this.notifyRewardAdded(incoming, incoming.quantity, rewardContext); if (persistAfter) this.persist(); return null; }
     let remaining = incoming.quantity;
     ["main", "hotbar"].forEach((container) => { this.save.inventory[container].forEach((slot, index) => { if (remaining > 0 && this.sameStack(slot, incoming) && slot.quantity < slot.maxStack) { const moved = Math.min(remaining, slot.maxStack - slot.quantity); slot.quantity += moved; remaining -= moved; } }); });
     ["main", "hotbar"].forEach((container) => { while (remaining > 0) { const index = this.findEmptySlot(container); if (index === undefined) break; const quantity = Math.min(remaining, incoming.maxStack); this.setSlotData(container, index, { ...incoming, uid: `${incoming.id}-${Date.now()}-${itemSerial += 1}`, quantity }); remaining -= quantity; } });
+    this.notifyRewardAdded(incoming, incoming.quantity - remaining, rewardContext);
     if (remaining <= 0) { if (persistAfter) this.persist(); return null; }
     return { ...incoming, quantity: remaining };
   }
@@ -1173,8 +1231,8 @@ export class DungeonQuest {
   }
 
   isCompatibleEquipment(item, slot) { return Boolean(item && item.kind === "equipment" && item.slot === slot); }
-  quickTransfer(container, index) { const item = this.getSlotData(container, index); if (!item) return; if (container === "chest") { const remaining = this.addItem(item, false); if (!remaining) { this.setSlotData("chest", index, null); this.setTip(`${item.name} moved into your inventory.`); } else { this.setSlotData("chest", index, remaining); this.setTip("Your inventory is full. Make room before taking the rest."); } } else if (item.kind === "equipment") this.quickEquipFromSlot(container, index); else { const targetContainer = container === "hotbar" ? "main" : "hotbar"; const target = this.findEmptySlot(targetContainer); if (target === undefined) { this.setTip("That inventory section is full."); return; } this.moveSlot(container, index, targetContainer, target); return; } this.persist(); if (this.state === "chest") this.renderChestPanel(); else this.renderInventory(); }
-  takeAllFromChest() { if (this.state !== "chest" || !this.activeChest) return; let moved = 0; this.activeChest.contents.slice(0, 9).forEach((item, index) => { if (!item) return; const quantity = item.quantity; const remaining = this.addItem(item, false); if (!remaining) { this.setSlotData("chest", index, null); moved += quantity; } else { this.setSlotData("chest", index, remaining); moved += quantity - remaining.quantity; } }); this.applyEquipment(); this.persist(); this.renderChestPanel(); this.setTip(moved ? `Moved ${moved} item${moved === 1 ? "" : "s"} into your inventory.` : "Your inventory is full. Make room before taking chest items."); }
+  quickTransfer(container, index) { const item = this.getSlotData(container, index); if (!item) return; if (container === "chest") { const remaining = this.addItem(item, false, { key: `chest:${this.activeChest?.id || "unknown"}:${index}:${this.rewardEventSerial += 1}` }); if (!remaining) { this.setSlotData("chest", index, null); this.setTip(`${item.name} moved into your inventory.`); } else { this.setSlotData("chest", index, remaining); this.setTip("Your inventory is full. Make room before taking the rest."); } } else if (item.kind === "equipment") this.quickEquipFromSlot(container, index); else { const targetContainer = container === "hotbar" ? "main" : "hotbar"; const target = this.findEmptySlot(targetContainer); if (target === undefined) { this.setTip("That inventory section is full."); return; } this.moveSlot(container, index, targetContainer, target); return; } this.persist(); if (this.state === "chest") this.renderChestPanel(); else this.renderInventory(); }
+  takeAllFromChest() { if (this.state !== "chest" || !this.activeChest) return; let moved = 0; this.activeChest.contents.slice(0, 9).forEach((item, index) => { if (!item) return; const quantity = item.quantity; const remaining = this.addItem(item, false, { key: `chest:${this.activeChest.id}:${index}:${this.rewardEventSerial += 1}` }); if (!remaining) { this.setSlotData("chest", index, null); moved += quantity; } else { this.setSlotData("chest", index, remaining); moved += quantity - remaining.quantity; } }); this.applyEquipment(); this.persist(); this.renderChestPanel(); this.setTip(moved ? `Moved ${moved} item${moved === 1 ? "" : "s"} into your inventory.` : "Your inventory is full. Make room before taking chest items."); }
   quickEquipFromSlot(container, index) { const item = this.getSlotData(container, index); if (!item || item.kind !== "equipment") return; const slot = item.slot; const current = this.save.inventory.equipment[slot]; const empty = this.findEmptySlot("main"); if (current && empty === undefined && !(container === "main" && this.getSlotData("main", index) === null)) { this.setTip("Make room in your backpack before changing equipment."); return; } this.setSlotData(container, index, current || null); this.save.inventory.equipment[slot] = item; this.applyEquipment(); this.persist(); }
   quickEquipSelected() { const selected = this.selectedInventorySlot; if (selected && this.getSlotData(selected.container, selected.index)?.kind === "equipment") { this.quickEquipFromSlot(selected.container, selected.index); this.renderInventory(); return; } const candidate = [...this.save.inventory.main.map((item, index) => ({ item, container: "main", index })), ...this.save.inventory.hotbar.map((item, index) => ({ item, container: "hotbar", index }))].find((entry) => entry.item?.kind === "equipment"); if (candidate) { this.quickEquipFromSlot(candidate.container, candidate.index); this.renderInventory(); } else this.setTip("Select a sword or armor piece to equip."); }
   sortInventory() { const items = [...this.save.inventory.main, ...this.save.inventory.hotbar].filter(Boolean).sort((first, second) => (RARITY[second.rarity]?.score || 0) - (RARITY[first.rarity]?.score || 0) || first.kind.localeCompare(second.kind) || first.name.localeCompare(second.name)); this.save.inventory.main = Array(INVENTORY_SIZE).fill(null); this.save.inventory.hotbar = Array(HOTBAR_SIZE).fill(null); items.forEach((item, index) => { if (index < INVENTORY_SIZE) this.save.inventory.main[index] = item; else if (index < INVENTORY_SIZE + HOTBAR_SIZE) this.save.inventory.hotbar[index - INVENTORY_SIZE] = item; }); this.save.inventory.selectedHotbar = clamp(this.save.inventory.selectedHotbar, 0, HOTBAR_SIZE - 1); this.persist(); this.renderInventory(); this.setTip("Inventory sorted by rarity and category."); }
