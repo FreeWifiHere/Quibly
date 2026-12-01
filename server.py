@@ -72,9 +72,9 @@ class QuiblyHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self._send_json({"error": "That request was not formatted correctly. Please try again."}, status=400)
         except OpenAIRequestError:
-            self._send_json({"error": "Quibly could not make the game. Please check the OpenAI key in .env and try again."}, status=502)
+            self._send_json({"error": "Quibly could not make the game. Please check the server key settings and try again."}, status=502)
         except Exception:
-            self._send_json({"error": "Quibly hit a small problem. Please check the OpenAI key in .env and try again."}, status=500)
+            self._send_json({"error": "Quibly hit a small problem. Please check the server key settings and try again."}, status=500)
 
     def log_message(self, format_string, *args):
         # Keep the local terminal quiet and never risk echoing request data.

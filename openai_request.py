@@ -1,6 +1,7 @@
 """The one small module that sends Quibly's study-game request to OpenAI."""
 
 import json
+import os
 import re
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -14,7 +15,7 @@ class OpenAIRequestError(Exception):
     """Raised when the local app cannot get a usable AI response."""
 
 
-def _read_api_key():
+def _read_local_env_value(name):
     env_path = PROJECT_DIR / ".env"
     try:
         lines = env_path.read_text(encoding="utf-8").splitlines()
@@ -22,13 +23,78 @@ def _read_api_key():
         raise OpenAIRequestError("The local key file is missing.") from error
 
     for line in lines:
-        if line.startswith("OPENAI_API_KEY="):
+        if line.startswith(f"{name}="):
             value = line.split("=", 1)[1].strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
-            if value and value != "paste-your-key-here":
-                return value
+            return value or None
+    return None
+
+
+def _read_local_api_key():
+    value = _read_local_env_value("OPENAI_API_KEY")
+    if value and value != "paste-your-key-here":
+        return value
     raise OpenAIRequestError("The local key file does not contain a usable key.")
+
+
+def _key_from_response(body):
+    """Accept a plain-text key or common JSON key response shapes."""
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        value = body.strip()
+        return value or None
+
+    if isinstance(data, str):
+        return data.strip() or None
+    if not isinstance(data, dict):
+        return None
+
+    for name in ("key", "api_key", "apiKey", "OPENAI_API_KEY", "value"):
+        value = data.get(name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+
+    for name in ("data", "result"):
+        nested = data.get(name)
+        if isinstance(nested, dict):
+            value = _key_from_response(json.dumps(nested))
+            if value:
+                return value
+    return None
+
+
+def getKey():
+    """Get the AI key without ever sending it to the browser.
+
+    Vercel supplies KEYGEN_URL and KEYGEN_TOKEN as server-side environment
+    variables. Local development keeps using the ignored .env file.
+    """
+    keygen_url = os.environ.get("KEYGEN_URL", "").strip()
+    keygen_token = os.environ.get("KEYGEN_TOKEN", "").strip()
+
+    if keygen_url or keygen_token or os.environ.get("VERCEL"):
+        if not keygen_url or not keygen_token:
+            raise OpenAIRequestError("KEYGEN_URL and KEYGEN_TOKEN must both be set on Vercel.")
+        request = Request(
+            keygen_url,
+            headers={
+                "Authorization": f"Bearer {keygen_token}",
+                "Accept": "application/json, text/plain;q=0.9",
+            },
+            method="GET",
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                key = _key_from_response(response.read().decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, OSError) as error:
+            raise OpenAIRequestError("The server could not retrieve the AI key.") from error
+        if not key:
+            raise OpenAIRequestError("The key server returned an empty AI key.")
+        return key
+
+    return _read_local_api_key()
 
 
 def _read_model_name():
@@ -83,7 +149,7 @@ def _parse_game(text):
 
 
 def generate_study_game(notes, goal, game_style):
-    api_key = _read_api_key()
+    api_key = getKey()
     model_name = _read_model_name()
     brief = _read_brief()
     prompt = f"""Make one short, safe study game from the student's notes below.
