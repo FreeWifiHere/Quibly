@@ -330,6 +330,7 @@ const dungeonQuest = new DungeonQuest({
   canvas: document.querySelector("#dungeon-canvas"),
   interactPrompt: document.querySelector("#dungeon-interact-prompt"),
   rewardToastStack: document.querySelector("#dungeon-reward-toast-stack"),
+  itemTooltipPopup: document.querySelector("#dungeon-item-tooltip"),
   overlay: document.querySelector("#dungeon-overlay"),
   hud: document.querySelector("#dungeon-hud"),
   startPanel: document.querySelector("#dungeon-start-panel"),

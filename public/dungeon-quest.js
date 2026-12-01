@@ -1,4 +1,5 @@
 import { getProgress, getStudySets, recordCorrectAnswer, recordGamePlayed } from "./storage.js";
+import { ITEM_ICON_REGISTRY, drawItemIcon, itemIconMarkup } from "./item-icons.js";
 
 const SAVE_KEY = "quibly.dungeonQuest.v1";
 const SAVE_VERSION = 2;
@@ -110,8 +111,9 @@ let itemSerial = 0;
 
 function makeItem(id, quantity = 1) {
   const definition = ITEM_DEFINITIONS[id];
+  const visual = ITEM_ICON_REGISTRY[id] || {};
   if (!definition) return null;
-  return { uid: `${id}-${Date.now()}-${itemSerial += 1}`, id, name: definition.name, kind: definition.kind, slot: definition.slot || null, rarity: definition.rarity, quantity: clamp(integer(quantity, 1), 1, definition.maxStack || 1), maxStack: definition.maxStack || 1, damage: definition.damage || 0, defense: definition.defense || 0, speedBonus: definition.speedBonus || 0, strength: definition.strength || 0, heal: definition.heal || 0, duration: definition.duration || 0, description: definition.description };
+  return { uid: `${id}-${Date.now()}-${itemSerial += 1}`, id, name: definition.name, kind: definition.kind, category: visual.category || "Reward", icon: visual.icon || "material-dust", slot: definition.slot || null, rarity: definition.rarity, quantity: clamp(integer(quantity, 1), 1, definition.maxStack || 1), maxStack: definition.maxStack || 1, damage: definition.damage || 0, defense: definition.defense || 0, speedBonus: definition.speedBonus || 0, strength: definition.strength || 0, heal: definition.heal || 0, duration: definition.duration || 0, description: definition.description };
 }
 
 function normalizeItem(value) {
@@ -286,6 +288,7 @@ export class DungeonQuest {
     this.selectedInventorySlot = null;
     this.rewardEventSerial = 0;
     this.recentRewardEvents = new Set();
+    this.itemTooltipTimer = null;
     this.potionEffects = { strength: 0, speed: 0 };
     this.audioContext = null;
     this.bindEvents();
@@ -1089,9 +1092,72 @@ export class DungeonQuest {
   closeModal() { if (this.state === "inventory" || this.state === "settings") { this.resetGameplayInput(); this.state = this.stateBeforeModal || "playing"; this.showOnly(this.state === "paused" ? "pause" : null); this.canvas.focus(); } }
   closeChest() { if (this.state !== "chest") return; this.persist(); this.activeChest = null; this.resetGameplayInput(); this.state = "playing"; this.showOnly(null); this.canvas.focus(); this.setTip("Chest closed. Your items are safe in your inventory."); }
 
-  itemGlyph(item) { const glyphs = { "wooden-sword": "W", "stone-sword": "S", "iron-sword": "I", "golden-sword": "G", "diamond-sword": "D", "mythic-sword": "M", "small-potion": "+", "large-potion": "+", "strength-potion": "↑", "speed-potion": "»", "slime-gel": "●", bone: "⌁", "goblin-cloth": "◇", "arcane-dust": "✦", "coin-pouch": "¢" }; if (item.slot === "helmet") return "H"; if (item.slot === "chestplate") return "C"; if (item.slot === "leggings") return "L"; if (item.slot === "boots") return "B"; return glyphs[item.id] || "•"; }
+  itemIcon(item, size = 40) { return itemIconMarkup(item, size); }
   itemLabel(item) { if (!item) return "Empty slot"; const stats = item.damage ? ` · ${item.damage} damage` : item.defense ? ` · ${item.defense} defense` : item.heal ? ` · heals ${item.heal}` : ""; return `${item.name} · ${item.rarity}${stats}${item.quantity > 1 ? ` · ${item.quantity}` : ""}`; }
   itemTooltip(item) { if (!item) return "Select an item to see its details."; const lines = [`${item.name} · ${item.rarity}`, item.damage ? `${item.damage} attack damage` : "", item.defense ? `${item.defense} defense` : "", item.speedBonus ? `+${Math.round(item.speedBonus * 100)}% movement speed` : "", item.heal ? `Restores ${item.heal} HP` : "", item.strength ? `+${item.strength} attack for ${item.duration}s` : "", item.description].filter(Boolean); return lines.join(" · "); }
+
+  positionItemTooltip(x, y) {
+    if (!this.itemTooltipPopup || this.itemTooltipPopup.hidden) return;
+    const gap = 14;
+    const bounds = this.itemTooltipPopup.getBoundingClientRect();
+    const left = clamp(x + gap, 10, window.innerWidth - bounds.width - 10);
+    const top = clamp(y + gap, 10, window.innerHeight - bounds.height - 10);
+    this.itemTooltipPopup.style.left = `${left}px`;
+    this.itemTooltipPopup.style.top = `${top}px`;
+  }
+
+  showItemTooltip(item, x, y) {
+    const canonical = normalizeItem(item);
+    if (!canonical || !this.itemTooltipPopup) return;
+    const popup = this.itemTooltipPopup;
+    popup.innerHTML = "";
+    const name = document.createElement("strong");
+    name.className = `item-tooltip-name rarity-text-${canonical.rarity.toLowerCase()}`;
+    name.textContent = canonical.name;
+    const type = document.createElement("span");
+    type.className = "item-tooltip-type";
+    type.textContent = `${canonical.rarity} · ${canonical.category || this.itemCategoryLabel(canonical)}`;
+    const stats = document.createElement("div");
+    stats.className = "item-tooltip-stats";
+    [[canonical.damage, "Attack damage"], [canonical.defense, "Defense"], [canonical.heal, "Healing"], [canonical.strength, "Attack bonus"], [canonical.speedBonus ? `${Math.round(canonical.speedBonus * 100)}%` : "", "Movement speed"]].forEach(([value, label]) => {
+      if (!value) return;
+      const line = document.createElement("span");
+      line.textContent = `${value}${typeof value === "number" && label !== "Movement speed" ? "" : ""} ${label}`;
+      stats.appendChild(line);
+    });
+    const description = document.createElement("p");
+    description.className = "item-tooltip-description";
+    description.textContent = canonical.description;
+    const quantity = document.createElement("span");
+    quantity.className = "item-tooltip-quantity";
+    quantity.textContent = `Quantity: ${canonical.quantity}`;
+    popup.append(name, type, stats, description, quantity);
+    popup.hidden = false;
+    popup.classList.add("is-visible");
+    this.positionItemTooltip(x, y);
+  }
+
+  hideItemTooltip() {
+    window.clearTimeout(this.itemTooltipTimer);
+    this.itemTooltipTimer = null;
+    if (!this.itemTooltipPopup) return;
+    this.itemTooltipPopup.classList.remove("is-visible");
+    this.itemTooltipPopup.hidden = true;
+  }
+
+  bindItemTooltip(slot, item, tooltipRoot) {
+    if (!item) return;
+    const schedule = (event) => {
+      window.clearTimeout(this.itemTooltipTimer);
+      if (tooltipRoot) tooltipRoot.textContent = this.itemTooltip(item);
+      this.itemTooltipTimer = window.setTimeout(() => this.showItemTooltip(item, event.clientX || slot.getBoundingClientRect().left, event.clientY || slot.getBoundingClientRect().top), 150);
+    };
+    slot.addEventListener("mouseenter", schedule);
+    slot.addEventListener("mousemove", (event) => { if (this.itemTooltipPopup?.classList.contains("is-visible")) this.positionItemTooltip(event.clientX, event.clientY); });
+    slot.addEventListener("mouseleave", () => this.hideItemTooltip());
+    slot.addEventListener("focus", () => { const rect = slot.getBoundingClientRect(); schedule({ clientX: rect.left, clientY: rect.bottom }); });
+    slot.addEventListener("blur", () => this.hideItemTooltip());
+  }
 
   itemCategoryLabel(item) {
     if (item.slot === "weapon") return "Weapon";
@@ -1119,7 +1185,7 @@ export class DungeonQuest {
     toast.setAttribute("role", "status");
     const icon = document.createElement("span");
     icon.className = "reward-toast-icon";
-    icon.textContent = this.itemGlyph(canonical);
+    icon.innerHTML = this.itemIcon(canonical, 36);
     icon.setAttribute("aria-hidden", "true");
     const copy = document.createElement("span");
     copy.className = "reward-toast-copy";
@@ -1148,17 +1214,17 @@ export class DungeonQuest {
 
   renderSlot(root, container, index, item, tooltipRoot) {
     if (!root) return;
-    const slot = document.createElement("button"); slot.type = "button"; slot.className = `inventory-slot ${item ? `rarity-${item.rarity.toLowerCase()}` : "is-empty"}`; slot.dataset.container = container; slot.dataset.index = index; slot.draggable = Boolean(item); slot.setAttribute("aria-label", `${this.itemLabel(item)}${container === "chest" && item ? " · Click to take" : ""}`); slot.title = this.itemTooltip(item);
+    const slot = document.createElement("button"); slot.type = "button"; slot.className = `inventory-slot ${item ? `rarity-${item.rarity.toLowerCase()}` : "is-empty"}`; slot.dataset.container = container; slot.dataset.index = index; slot.draggable = Boolean(item); slot.setAttribute("aria-label", `${this.itemLabel(item)}${container === "chest" && item ? " · Click to take" : ""}`); slot.title = item ? "" : this.itemTooltip(item);
     if (container === "hotbar") slot.insertAdjacentHTML("afterbegin", `<span class="hotbar-number">${index + 1}</span>`);
     if (container === "equipment") slot.insertAdjacentHTML("afterbegin", `<span class="equipment-slot-label">${index === "weapon" ? "SWORD" : String(index).toUpperCase()}</span>`);
-    if (item) { const icon = document.createElement("span"); icon.className = "item-icon"; icon.textContent = this.itemGlyph(item); slot.appendChild(icon); if (item.quantity > 1) { const quantity = document.createElement("b"); quantity.className = "item-quantity"; quantity.textContent = item.quantity; slot.appendChild(quantity); } }
+    if (item) { const icon = document.createElement("span"); icon.className = "item-icon"; icon.innerHTML = this.itemIcon(item, 38); slot.appendChild(icon); if (item.quantity > 1) { const quantity = document.createElement("b"); quantity.className = "item-quantity"; quantity.textContent = item.quantity; slot.appendChild(quantity); } }
     slot.addEventListener("click", (event) => this.handleSlotClick(container, index, event));
     slot.addEventListener("contextmenu", (event) => { event.preventDefault(); this.handleSlotRightClick(container, index); });
     slot.addEventListener("dragstart", () => { this.dragSlot = { container, index }; slot.classList.add("is-dragging"); });
     slot.addEventListener("dragend", () => { this.dragSlot = null; slot.classList.remove("is-dragging"); });
     slot.addEventListener("dragover", (event) => event.preventDefault());
     slot.addEventListener("drop", (event) => { event.preventDefault(); this.dropOnSlot(container, index); });
-    slot.addEventListener("mouseenter", () => { if (tooltipRoot) tooltipRoot.textContent = this.itemTooltip(item); });
+    this.bindItemTooltip(slot, item, tooltipRoot);
     root.appendChild(slot);
   }
 
@@ -1382,7 +1448,7 @@ export class DungeonQuest {
   drawChest(chest, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(chest.x, chest.y); ctx.fillStyle = chest.opened ? "#765f59" : "#b56d36"; ctx.fillRect(-18, -12, 36, 25); ctx.fillStyle = chest.opened ? "#574952" : theme.accent; ctx.fillRect(-20, -15, 40, 9); ctx.fillStyle = "#fff0a5"; ctx.fillRect(-3, -4, 6, 8); ctx.restore(); }
   drawShrine(shrine, theme) { const ctx = this.ctx; ctx.save(); ctx.translate(shrine.x, shrine.y); ctx.globalAlpha = shrine.used ? 0.4 : 1; ctx.fillStyle = theme.glow; ctx.shadowColor = theme.glow; ctx.shadowBlur = 19; ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(18, 9); ctx.lineTo(0, 22); ctx.lineTo(-18, 9); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
   drawExit(theme) { const ctx = this.ctx; if (!this.exit) return; const pulse = this.exit.unlocked ? 1 + Math.sin(performance.now() / 280) * 0.08 : 1; ctx.save(); ctx.translate(this.exit.x, this.exit.y); ctx.scale(pulse, pulse); ctx.strokeStyle = this.exit.unlocked ? theme.glow : "#71809e"; ctx.lineWidth = 5; ctx.shadowColor = this.exit.unlocked ? theme.glow : "transparent"; ctx.shadowBlur = this.exit.unlocked ? 20 : 0; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = this.exit.unlocked ? "rgba(128,200,255,0.28)" : "rgba(78,91,120,0.42)"; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); if (!this.exit.unlocked) { ctx.strokeStyle = "#d8e2f1"; ctx.lineWidth = 4; ctx.strokeRect(-8, -2, 16, 14); ctx.fillStyle = "#d8e2f1"; ctx.fillRect(-3, -10, 6, 10); } else { ctx.fillStyle = "#fff1a9"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText("EXIT", 0, 4); } ctx.restore(); }
-  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); const bob = item.age ? Math.sin(item.age * 5) * 3 : 0; ctx.translate(item.x, item.y - bob); const reward = item.type === "room-reward"; const lootItem = item.item; const color = lootItem ? (RARITY[lootItem.rarity]?.color || "#fff") : item.type === "coin" ? "#ffd45e" : "#8ed5ff"; ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = lootItem && ["Rare", "Epic", "Legendary"].includes(lootItem.rarity) ? 18 : 12; ctx.beginPath(); ctx.arc(0, 0, lootItem ? 11 : reward ? 12 : 8, 0, Math.PI * 2); ctx.fill(); if (lootItem) { ctx.fillStyle = "#202b4d"; ctx.font = "900 12px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(this.itemGlyph(lootItem), 0, 4); if (lootItem.quantity > 1) { ctx.fillStyle = "#fff"; ctx.font = "900 10px Trebuchet MS"; ctx.fillText(lootItem.quantity, 13, 13); } } if (reward || ["Epic", "Legendary"].includes(lootItem?.rarity)) { ctx.strokeStyle = "#fff1a9"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 17 + Math.sin(performance.now() / 240) * 2, 0, Math.PI * 2); ctx.stroke(); } ctx.shadowBlur = 0; ctx.restore(); }
+  drawLoot(item, theme) { const ctx = this.ctx; ctx.save(); const bob = item.age ? Math.sin(item.age * 5) * 3 : 0; ctx.translate(item.x, item.y - bob); const reward = item.type === "room-reward"; const lootItem = item.item || (item.type === "coin" ? { id: "coin-pouch", rarity: "Common", quantity: item.amount } : null); const color = lootItem ? (RARITY[lootItem.rarity]?.color || "#fff") : reward ? "#8ed5ff" : "#ffd45e"; ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = lootItem && ["Rare", "Epic", "Legendary"].includes(lootItem.rarity) ? 18 : 12; ctx.beginPath(); ctx.arc(0, 0, lootItem ? 12 : reward ? 12 : 8, 0, Math.PI * 2); ctx.fill(); if (lootItem) drawItemIcon(ctx, lootItem, 0, 0, 25); if (lootItem?.quantity > 1) { ctx.fillStyle = "#fff"; ctx.font = "900 10px Trebuchet MS"; ctx.textAlign = "center"; ctx.fillText(lootItem.quantity, 14, 14); } if (reward || ["Epic", "Legendary"].includes(lootItem?.rarity)) { ctx.strokeStyle = "#fff1a9"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 17 + Math.sin(performance.now() / 240) * 2, 0, Math.PI * 2); ctx.stroke(); } ctx.shadowBlur = 0; ctx.restore(); }
   drawTelegraph(item) { const ctx = this.ctx; ctx.globalAlpha = 0.3 + Math.sin(item.life * 18) * 0.13; ctx.fillStyle = "#ff6c7e"; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffb1a9"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius * (1.1 - item.life * 0.1), 0, Math.PI * 2); ctx.stroke(); }
   drawProjectile(item) { const ctx = this.ctx; ctx.fillStyle = item.color; ctx.shadowColor = item.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
 
