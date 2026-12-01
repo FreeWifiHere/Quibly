@@ -926,6 +926,13 @@ export class DungeonQuest {
   }
 
   isWalkable(x, y, radius = 0) {
+    if (this.activeRoom) {
+      const left = this.activeRoom.x * TILE + radius;
+      const top = this.activeRoom.y * TILE + radius;
+      const right = (this.activeRoom.x + this.activeRoom.width) * TILE - radius;
+      const bottom = (this.activeRoom.y + this.activeRoom.height) * TILE - radius;
+      if (x < left || x > right || y < top || y > bottom) return false;
+    }
     const points = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]];
     return points.every(([pointX, pointY]) => {
       const tileX = Math.floor(pointX / TILE); const tileY = Math.floor(pointY / TILE);
