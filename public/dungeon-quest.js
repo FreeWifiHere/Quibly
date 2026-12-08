@@ -62,6 +62,18 @@ const ATTACK_TOTAL_DURATION = 0.3;
 const ATTACK_WINDUP_DURATION = 0.08;
 const ATTACK_SLASH_DURATION = 0.14;
 const ATTACK_SLASH_ANGLE = 2.2;
+const SWORD_ICON_SIZE = 54;
+const SWORD_ICON_HAND_CENTER = { x: -13.5, y: -13.5 };
+const SWORD_HAND_ANCHORS = Object.freeze({
+  right: { x: 16, y: 15 },
+  left: { x: -16, y: 15 },
+  up: { x: 13, y: 10 },
+  down: { x: 15, y: 17 },
+  "up-right": { x: 15, y: 11 },
+  "up-left": { x: -15, y: 11 },
+  "down-right": { x: 16, y: 17 },
+  "down-left": { x: -16, y: 17 },
+});
 
 function easeOutCubic(value) {
   return 1 - ((1 - value) ** 3);
@@ -1762,15 +1774,14 @@ export class DungeonQuest {
     const bodyX = this.player.x + attackDirection.x * forwardOffset;
     const bodyY = this.player.y + attackDirection.y * forwardOffset;
     const bodyLean = attacking ? -attackDirection.x * 0.055 : 0;
-    if (!this.drawCharacterSprite("player", bodyX, bodyY, CHARACTER_ASSET_CONFIG.player.height * breathing, { bob, flipX: this.player.visualFacing === "left", skewX: bodyLean })) return;
+    const swordPose = { bodyX, bodyY, bob, bodyScale: breathing, bodyLean };
+    const swordBehindBody = attackDirection.y < -0.35;
 
-    // Flip only the hero artwork. The sword is drawn independently so its eight-way
-    // attack direction never gets coupled to the character's left/right flip.
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(this.player.x, this.player.y);
-    this.drawSword(attackDirection, { x: attackDirection.x * forwardOffset, y: attackDirection.y * forwardOffset });
-    ctx.restore();
+    // The upward-facing blade belongs behind the hero. Every other direction is
+    // drawn in front, but all directions use the same hand anchor and body pose.
+    if (swordBehindBody) this.drawSword(attackDirection, swordPose);
+    this.drawCharacterSprite("player", bodyX, bodyY, CHARACTER_ASSET_CONFIG.player.height * breathing, { bob, flipX: this.player.visualFacing === "left", skewX: bodyLean });
+    if (!swordBehindBody) this.drawSword(attackDirection, swordPose);
   }
 
   drawSlashTrail(handX, handY, direction, swingOffset, elapsed, weapon) {
@@ -1803,17 +1814,36 @@ export class DungeonQuest {
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(39, 0);
+    ctx.lineTo(-37, -37);
     ctx.stroke();
     ctx.strokeStyle = "#a9bce2";
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(4, -6);
-    ctx.lineTo(4, 6);
+    ctx.moveTo(-2, 2);
+    ctx.lineTo(5, -5);
     ctx.stroke();
   }
 
-  drawSword(direction, bodyOffset = { x: 0, y: 0 }) {
+  getSwordHandAnchor(direction) {
+    const horizontal = direction.x > 0.35 ? "right" : direction.x < -0.35 ? "left" : "";
+    const vertical = direction.y < -0.35 ? "up" : direction.y > 0.35 ? "down" : "";
+    const side = horizontal || (this.player.visualFacing === "left" ? "left" : "right");
+    const key = vertical && horizontal ? `${vertical}-${horizontal}` : vertical || side;
+    const anchor = SWORD_HAND_ANCHORS[key] || SWORD_HAND_ANCHORS[side];
+    return { ...anchor, x: horizontal ? anchor.x : Math.abs(anchor.x) * (side === "left" ? -1 : 1) };
+  }
+
+  getSwordHandPosition(direction, pose) {
+    const anchor = this.getSwordHandAnchor(direction);
+    const bodyScale = pose.bodyScale || 1;
+    const bodyLean = pose.bodyLean || 0;
+    return {
+      x: pose.bodyX + (anchor.x + bodyLean * anchor.y) * bodyScale,
+      y: pose.bodyY + (pose.bob || 0) + anchor.y * bodyScale,
+    };
+  }
+
+  drawSword(direction, pose = { bodyX: this.player.x, bodyY: this.player.y }) {
     const ctx = this.ctx;
     const attacking = this.player.attackTimer > 0;
     const elapsed = this.player.attackElapsed;
@@ -1830,18 +1860,17 @@ export class DungeonQuest {
         swingOffset = (-0.82 + ATTACK_SLASH_ANGLE) * (1 - easeOutCubic(returnProgress));
       }
     }
-    const handX = bodyOffset.x + direction.x * 11;
-    const handY = bodyOffset.y + direction.y * 8;
+    const { x: handX, y: handY } = this.getSwordHandPosition(direction, pose);
     const weapon = this.save.inventory?.equipment?.weapon || { id: "wooden-sword", rarity: "Common" };
 
     if (attacking) this.drawSlashTrail(handX, handY, direction, swingOffset, elapsed, weapon);
     ctx.save();
     ctx.translate(handX, handY);
-    // The item icon's hilt sits at the lower-right of its square. Offset that
-    // hilt to the hand, then rotate the icon's own blade direction into the
-    // eight-way attack direction.
     ctx.rotate(baseAngle + Math.PI * 0.75 + swingOffset);
-    if (!drawItemIcon(ctx, weapon, -12, -12, 54)) this.drawSwordFallback(ctx, weapon);
+    // The SVG sword grip is near the lower-right of its 48px viewBox. Its draw
+    // center is offset so that the grip, rather than the icon center, sits at
+    // the hand anchor and remains the rotation pivot for every swing.
+    if (!drawItemIcon(ctx, weapon, SWORD_ICON_HAND_CENTER.x, SWORD_ICON_HAND_CENTER.y, SWORD_ICON_SIZE)) this.drawSwordFallback(ctx, weapon);
     ctx.restore();
   }
 }
