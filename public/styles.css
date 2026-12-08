@@ -1,19 +1,19 @@
 :root {
   color-scheme: light;
-  --blue: #2d8cff;
-  --blue-deep: #1965d4;
-  --blue-soft: #eaf5ff;
-  --navy: #183052;
-  --ink: #19375a;
-  --muted: #6d84a1;
-  --line: #dcebf7;
-  --paper: #f6fbff;
+  --blue: #287fe8;
+  --blue-deep: #1559b7;
+  --blue-soft: #eaf3ff;
+  --navy: #12335f;
+  --ink: #19416f;
+  --muted: #6c86a5;
+  --line: #d8e8fa;
+  --paper: #f5faff;
   --white: #ffffff;
-  --yellow: #ffd653;
-  --orange: #ff9561;
-  --green: #42cf83;
-  --purple: #9875ef;
-  --pink: #f47da8;
+  --yellow: #b8dcff;
+  --orange: #62a9ef;
+  --green: #5b9fe6;
+  --purple: #789be8;
+  --pink: #9bbcf0;
   --shadow: 0 14px 35px rgba(35, 93, 146, 0.12);
   --shadow-hover: 0 18px 42px rgba(35, 93, 146, 0.2);
   --radius-lg: 26px;
@@ -221,3 +221,20 @@ h1 span { color: var(--yellow); text-shadow: 3px 4px 0 rgba(24, 48, 82, 0.12); }
 .dungeon-item-tooltip[hidden] { display: none; }
 .dungeon-item-tooltip.is-visible { opacity: 1; transform: translateY(0); }
 .item-tooltip-name { font-size: 0.9rem; line-height: 1.1; }.item-tooltip-type { color: #b1bbd4; font-size: 0.58rem; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }.item-tooltip-stats { display: grid; gap: 3px; margin: 5px 0; padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14); color: #7de5aa; font-size: 0.67rem; font-weight: 900; }.item-tooltip-description { margin: 0; color: #d1d7e7; font-size: 0.66rem; line-height: 1.45; }.item-tooltip-quantity { color: #9da8c2; font-size: 0.61rem; }.rarity-text-common { color: #d4dbe5; }.rarity-text-uncommon { color: #54cf8b; }.rarity-text-rare { color: #5aa6ff; }.rarity-text-epic { color: #bd8aff; }.rarity-text-legendary { color: #ffc94e; }
+/* Blue theme: keep status colors meaningful while giving the main UI one clear color family. */
+body { background: radial-gradient(circle at 88% 11%, rgba(145, 211, 255, 0.28), transparent 25rem), radial-gradient(circle at 8% 56%, rgba(150, 207, 255, 0.2), transparent 22rem), var(--paper); }
+.mode-dungeon, .mode-defense, .mode-runner, .mode-monsters { background: #e4f1ff; }
+.featured-banner { background: linear-gradient(108deg, #1559b7, #287fe8 55%, #6ab9f5); }
+.featured-copy .section-kicker { color: #cce7ff; }
+.rewards-card { background: linear-gradient(135deg, #e4f2ff, #fff 62%); }
+.rewards-card::after { border-color: rgba(84, 164, 235, 0.22); box-shadow: 0 0 0 15px rgba(84, 164, 235, 0.09), 0 0 0 30px rgba(84, 164, 235, 0.06); }
+.rewards-card-header .section-kicker, .rewards-card h2 span, .reward-row > b { color: #2877c8; }
+.reward-crown { background: #c9e6ff; color: #2877c8; }
+.badge-green, .badge-yellow { background: #d9ecff; color: #2877c8; }
+.score-pill { border-color: #bddcff; background: #eaf4ff; color: #2877c8; }
+.progress-track span { background: linear-gradient(90deg, var(--blue), #82c8f3); }
+.encouragement-note { border-color: #c8e3ff; background: #eff7ff; color: #326a9f; }
+.encouragement-note > span:first-child { background: #d7ecff; color: #2877c8; }
+.encouragement-note strong { color: #245b91; }
+.header-level { background: #d9ecff; color: #2877c8; }
+.level-up-icon { color: #2877c8; }

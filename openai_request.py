@@ -68,9 +68,14 @@ def _key_from_response(body):
 def getKey():
     """Get the AI key without ever sending it to the browser.
 
-    Vercel supplies KEYGEN_URL and KEYGEN_TOKEN as server-side environment
-    variables. Local development keeps using the ignored .env file.
+    A server-side OPENAI_API_KEY is the simplest Vercel setup. The optional
+    KEYGEN_URL/KEYGEN_TOKEN flow remains supported for deployments that use a
+    separate key server. Local development keeps using the ignored .env file.
     """
+    direct_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if direct_key and direct_key != "paste-your-key-here":
+        return direct_key
+
     keygen_url = os.environ.get("KEYGEN_URL", "").strip()
     keygen_token = os.environ.get("KEYGEN_TOKEN", "").strip()
 
