@@ -58,6 +58,19 @@ const CHARACTER_ASSET_CONFIG = {
   boss: { file: "stone_guardian.png", height: 140, scale: 2 },
 };
 
+const ATTACK_TOTAL_DURATION = 0.3;
+const ATTACK_WINDUP_DURATION = 0.08;
+const ATTACK_SLASH_DURATION = 0.14;
+const ATTACK_SLASH_ANGLE = 2.2;
+
+function easeOutCubic(value) {
+  return 1 - ((1 - value) ** 3);
+}
+
+function easeInOutCubic(value) {
+  return value < 0.5 ? 4 * value ** 3 : 1 - ((-2 * value + 2) ** 3) / 2;
+}
+
 function findCharacterImageBounds(image) {
   const canvas = document.createElement("canvas");
   canvas.width = image.naturalWidth;
@@ -528,7 +541,7 @@ export class DungeonQuest {
     this.hazards = this.buildHazards(room);
     this.entrance = { x: (room.x + 1) * TILE, y: room.cy * TILE };
     this.exit = { x: (room.x + room.width - 1) * TILE, y: room.cy * TILE, active: true, unlocked: false };
-    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, baseSpeed: 184, damage: 10, baseDamage: 10, damageReduction: 0, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, baseSpeed: 184, damage: 10, baseDamage: 10, damageReduction: 0, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, attackDamageApplied: false, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, attackSwingVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
     const chestId = `room-${this.floor}-chest-0`;
     const savedChest = normalizeChestState(this.save.chestStates[chestId]);
     const studyChest = { id: chestId, x: (room.x + room.width - 4) * TILE, y: (room.y + 2) * TILE, opened: savedChest.opened, contents: savedChest.contents, index: 0, required: Boolean(template.requiredChest) };
@@ -674,8 +687,12 @@ export class DungeonQuest {
     if (!this.player) return;
     this.animationTime += delta;
     this.player.attackCooldown = Math.max(0, this.player.attackCooldown - delta);
-    this.player.attackTimer = Math.max(0, this.player.attackTimer - delta);
     if (this.player.attackTimer > 0) this.player.attackElapsed += delta;
+    this.player.attackTimer = Math.max(0, ATTACK_TOTAL_DURATION - this.player.attackElapsed);
+    if (!this.player.attackDamageApplied && this.player.attackElapsed >= ATTACK_WINDUP_DURATION) {
+      this.player.attackDamageApplied = true;
+      this.applyAttackDamage();
+    }
     this.player.invulnerable = Math.max(0, this.player.invulnerable - delta);
     this.player.potionCooldown = Math.max(0, this.player.potionCooldown - delta);
     this.shake = Math.max(0, this.shake - delta * 2.7);
@@ -1002,15 +1019,21 @@ export class DungeonQuest {
     const direction = this.player.attackVector || { x: 1, y: 0 };
     this.player.attackDirection = this.player.attackDirection || "right";
     this.player.attackVector = { x: direction.x, y: direction.y };
+    this.player.attackSwingVector = { x: direction.x, y: direction.y };
     this.player.attackCooldown = 0.42;
-    this.player.attackTimer = 0.28;
+    this.player.attackTimer = ATTACK_TOTAL_DURATION;
     this.player.attackElapsed = 0;
+    this.player.attackDamageApplied = false;
     this.player.rotation = 0;
     this.player.attackHitIds = new Set();
     this.tutorialStep = Math.max(this.tutorialStep, 2);
     this.setTip(this.tutorialStep === 2 ? "Nice hit! Press E near a glowing chest to face a study challenge." : "Keep moving while you attack to dodge danger.");
     this.playSound(180, 0.06);
     this.burst(this.player.x + direction.x * 34, this.player.y + direction.y * 34, "#ffe16b", 8);
+  }
+
+  applyAttackDamage() {
+    const direction = this.player.attackSwingVector || this.player.attackVector || { x: 1, y: 0 };
     for (const enemy of this.enemies) {
       if (enemy.dead || this.player.attackHitIds.has(enemy.id)) continue;
       const offsetX = enemy.x - this.player.x;
@@ -1672,6 +1695,7 @@ export class DungeonQuest {
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(x, y + (options.bob || 0));
+    if (options.skewX) ctx.transform(1, 0, options.skewX, 1, 0, 0);
     ctx.scale(options.flipX ? -1 : 1, 1);
     ctx.globalAlpha = options.alpha ?? 1;
     ctx.drawImage(asset.image, crop.sx, crop.sy, crop.sw, crop.sh, -displayWidth / 2, -displayHeight / 2, displayWidth, displayHeight);
@@ -1720,55 +1744,103 @@ export class DungeonQuest {
   drawPlayer() {
     const blink = this.player.invulnerable > 0 && Math.floor(this.player.invulnerable * 12) % 2 === 0;
     if (blink) return;
+    const attacking = this.player.attackTimer > 0;
+    const attackDirection = attacking
+      ? (this.player.attackSwingVector || this.player.attackVector || { x: 1, y: 0 })
+      : (this.player.attackVector || this.player.attackSwingVector || { x: 1, y: 0 });
+    const attackProgress = attacking ? clamp(this.player.attackElapsed / ATTACK_TOTAL_DURATION, 0, 1) : 0;
+    let forwardOffset = 0;
+    if (attacking) {
+      forwardOffset = attackProgress < 0.38
+        ? 5 * easeOutCubic(attackProgress / 0.38)
+        : 5 * (1 - easeInOutCubic((attackProgress - 0.38) / 0.62));
+    }
     const moving = Boolean(this.player.movementVector);
     const bob = moving ? Math.sin(this.animationTime * 10) * 2.2 : Math.sin(this.animationTime * 2.4) * 1;
     const breathing = moving ? 1 : 1 + Math.sin(this.animationTime * 2.4) * 0.018;
-    if (!this.drawCharacterSprite("player", this.player.x, this.player.y, CHARACTER_ASSET_CONFIG.player.height * breathing, { bob, flipX: this.player.visualFacing === "left" })) return;
+    const bodyX = this.player.x + attackDirection.x * forwardOffset;
+    const bodyY = this.player.y + attackDirection.y * forwardOffset;
+    const bodyLean = attacking ? -attackDirection.x * 0.055 : 0;
+    if (!this.drawCharacterSprite("player", bodyX, bodyY, CHARACTER_ASSET_CONFIG.player.height * breathing, { bob, flipX: this.player.visualFacing === "left", skewX: bodyLean })) return;
 
     // Flip only the hero artwork. The sword is drawn independently so its eight-way
     // attack direction never gets coupled to the character's left/right flip.
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(this.player.x, this.player.y);
-    this.drawSword();
+    this.drawSword(attackDirection, { x: attackDirection.x * forwardOffset, y: attackDirection.y * forwardOffset });
     ctx.restore();
   }
 
-  drawSword() {
+  drawSlashTrail(handX, handY, direction, swingOffset, elapsed, weapon) {
+    if (elapsed < ATTACK_WINDUP_DURATION || elapsed > ATTACK_WINDUP_DURATION + ATTACK_SLASH_DURATION) return;
+    const slashProgress = clamp((elapsed - ATTACK_WINDUP_DURATION) / ATTACK_SLASH_DURATION, 0, 1);
+    const rarityColor = { Common: "#e8f2ff", Uncommon: "#7fe2ac", Rare: "#5aa6ff", Epic: "#ad7af5", Legendary: "#ffc94e" }[weapon?.rarity] || "#ffe16b";
     const ctx = this.ctx;
-    const direction = this.player.attackVector || { x: 1, y: 0 };
-    const angle = Math.atan2(direction.y, direction.x);
-    const attacking = this.player.attackTimer > 0;
-    const progress = attacking ? clamp(this.player.attackElapsed / 0.28, 0, 1) : 1;
-    const swingOffset = attacking ? (progress - 0.5) * 1.45 : 0;
-
     ctx.save();
-    ctx.rotate(angle + swingOffset);
-    if (attacking) {
-      ctx.globalAlpha = 0.82 * (1 - progress * 0.35);
-      ctx.strokeStyle = "#ffe16b";
-      ctx.lineWidth = 7;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.arc(17, 0, 42, -0.82, 0.82);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    const weapon = this.save.inventory?.equipment?.weapon;
-    const swordColor = weapon ? ({ Common: "#e8f2ff", Uncommon: "#7fe2ac", Rare: "#5aa6ff", Epic: "#ad7af5", Legendary: "#ffc94e" }[weapon.rarity] || "#e8f2ff") : "#e8f2ff";
-    ctx.strokeStyle = swordColor;
-    ctx.lineWidth = 5;
+    ctx.translate(handX, handY);
+    ctx.rotate(Math.atan2(direction.y, direction.x));
+    ctx.globalAlpha = 0.34 * (1 - slashProgress * 0.5);
+    ctx.strokeStyle = rarityColor;
+    ctx.lineWidth = 6;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(9, 0);
-    ctx.lineTo(35, 0);
+    ctx.arc(0, 0, 38, swingOffset - 0.9, swingOffset - 0.08);
+    ctx.stroke();
+    ctx.globalAlpha *= 0.48;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 47, swingOffset - 0.72, swingOffset - 0.12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawSwordFallback(ctx, weapon) {
+    const swordColor = { Common: "#e8f2ff", Uncommon: "#7fe2ac", Rare: "#5aa6ff", Epic: "#ad7af5", Legendary: "#ffc94e" }[weapon?.rarity] || "#e8f2ff";
+    ctx.strokeStyle = swordColor;
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(39, 0);
     ctx.stroke();
     ctx.strokeStyle = "#a9bce2";
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(7, -5);
-    ctx.lineTo(7, 5);
+    ctx.moveTo(4, -6);
+    ctx.lineTo(4, 6);
     ctx.stroke();
+  }
+
+  drawSword(direction, bodyOffset = { x: 0, y: 0 }) {
+    const ctx = this.ctx;
+    const attacking = this.player.attackTimer > 0;
+    const elapsed = this.player.attackElapsed;
+    const baseAngle = Math.atan2(direction.y, direction.x);
+    let swingOffset = 0;
+    if (attacking) {
+      if (elapsed < ATTACK_WINDUP_DURATION) {
+        swingOffset = -0.82 * easeOutCubic(elapsed / ATTACK_WINDUP_DURATION);
+      } else if (elapsed < ATTACK_WINDUP_DURATION + ATTACK_SLASH_DURATION) {
+        const slashProgress = (elapsed - ATTACK_WINDUP_DURATION) / ATTACK_SLASH_DURATION;
+        swingOffset = -0.82 + ATTACK_SLASH_ANGLE * easeInOutCubic(slashProgress);
+      } else {
+        const returnProgress = clamp((elapsed - ATTACK_WINDUP_DURATION - ATTACK_SLASH_DURATION) / (ATTACK_TOTAL_DURATION - ATTACK_WINDUP_DURATION - ATTACK_SLASH_DURATION), 0, 1);
+        swingOffset = (-0.82 + ATTACK_SLASH_ANGLE) * (1 - easeOutCubic(returnProgress));
+      }
+    }
+    const handX = bodyOffset.x + direction.x * 11;
+    const handY = bodyOffset.y + direction.y * 8;
+    const weapon = this.save.inventory?.equipment?.weapon || { id: "wooden-sword", rarity: "Common" };
+
+    if (attacking) this.drawSlashTrail(handX, handY, direction, swingOffset, elapsed, weapon);
+    ctx.save();
+    ctx.translate(handX, handY);
+    // The item icon's hilt sits at the lower-right of its square. Offset that
+    // hilt to the hand, then rotate the icon's own blade direction into the
+    // eight-way attack direction.
+    ctx.rotate(baseAngle + Math.PI * 0.75 + swingOffset);
+    if (!drawItemIcon(ctx, weapon, -12, -12, 54)) this.drawSwordFallback(ctx, weapon);
     ctx.restore();
   }
 }

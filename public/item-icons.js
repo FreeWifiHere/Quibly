@@ -122,5 +122,9 @@ export function drawItemIcon(ctx, item, x, y, size = 24) {
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(itemIconMarkup(item, 48))}`;
     imageCache.set(id, image);
   }
-  if (image.complete && image.naturalWidth) ctx.drawImage(image, x - size / 2, y - size / 2, size, size);
+  if (image.complete && image.naturalWidth) {
+    ctx.drawImage(image, x - size / 2, y - size / 2, size, size);
+    return true;
+  }
+  return false;
 }
