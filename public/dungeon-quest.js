@@ -541,7 +541,7 @@ export class DungeonQuest {
     this.hazards = this.buildHazards(room);
     this.entrance = { x: (room.x + 1) * TILE, y: room.cy * TILE };
     this.exit = { x: (room.x + room.width - 1) * TILE, y: room.cy * TILE, active: true, unlocked: false };
-    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, baseSpeed: 184, damage: 10, baseDamage: 10, damageReduction: 0, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, attackDamageApplied: false, visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, attackSwingVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
+    this.player = { x: (room.x + 2) * TILE, y: room.cy * TILE, radius: 14, hp: 100, maxHp: 100, speed: 184, baseSpeed: 184, damage: 10, baseDamage: 10, damageReduction: 0, attackCooldown: 0, attackTimer: 0, attackElapsed: 0, attackDamageApplied: true, attackHitIds: new Set(), visualFacing: "right", rotation: 0, attackDirection: "right", attackVector: { x: 1, y: 0 }, attackSwingVector: { x: 1, y: 0 }, movementVector: null, velocity: { x: 0, y: 0 }, invulnerable: 0, energy: 0, potionCooldown: 0 };
     const chestId = `room-${this.floor}-chest-0`;
     const savedChest = normalizeChestState(this.save.chestStates[chestId]);
     const studyChest = { id: chestId, x: (room.x + room.width - 4) * TILE, y: (room.y + 2) * TILE, opened: savedChest.opened, contents: savedChest.contents, index: 0, required: Boolean(template.requiredChest) };
@@ -1033,6 +1033,7 @@ export class DungeonQuest {
   }
 
   applyAttackDamage() {
+    if (!(this.player.attackHitIds instanceof Set)) this.player.attackHitIds = new Set();
     const direction = this.player.attackSwingVector || this.player.attackVector || { x: 1, y: 0 };
     for (const enemy of this.enemies) {
       if (enemy.dead || this.player.attackHitIds.has(enemy.id)) continue;
