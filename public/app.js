@@ -407,6 +407,7 @@ const brainRunner = new BrainRunner({
   canvas: document.querySelector("#brain-runner-canvas"),
   overlay: document.querySelector("#brain-runner-overlay"),
   hud: document.querySelector("#brain-runner-hud"),
+  controlsPanel: document.querySelector("#brain-runner-controls"),
   menuPanel: document.querySelector("#brain-runner-menu-panel"),
   questionPanel: document.querySelector("#brain-runner-question-panel"),
   pausePanel: document.querySelector("#brain-runner-pause-panel"),

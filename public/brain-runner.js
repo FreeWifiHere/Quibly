@@ -7,7 +7,7 @@ const GROUND_Y = 430;
 const GRAVITY = 1680;
 const RUNNER_WIDTH = 34;
 const RUNNER_HEIGHT = 56;
-const RUNNER_SLIDE_HEIGHT = 31;
+const RUNNER_SLIDE_HEIGHT = 24;
 const CHECKPOINT_METERS = 500;
 const QUESTION_MIN_SECONDS = 20;
 const QUESTION_MAX_SECONDS = 30;
@@ -166,6 +166,7 @@ export class BrainRunner {
     this.runElapsed = 0;
     this.runStartTime = 0;
     this.lastCheckpointX = 0;
+    this.slideDustTimer = 0;
     this.player = null;
     this.bindEvents();
     this.populateStudySets();
@@ -179,7 +180,12 @@ export class BrainRunner {
     this.onKeyUp = (event) => this.handleKeyUp(event);
     window.addEventListener("keydown", this.onKeyDown, true);
     window.addEventListener("keyup", this.onKeyUp, true);
-    window.addEventListener("blur", () => { this.keys.clear(); if (this.state === "playing") this.pause(); });
+    this.onWindowBlur = () => {
+      this.keys.clear();
+      this.clearControlHighlights();
+      if (this.state === "playing") this.pause();
+    };
+    window.addEventListener("blur", this.onWindowBlur);
     this.startButton.addEventListener("click", () => this.startRun());
     this.resumeButton.addEventListener("click", () => this.resume());
     this.pauseButton.addEventListener("click", () => this.pause());
@@ -251,6 +257,7 @@ export class BrainRunner {
     this.cancelLoop();
     this.shell.hidden = true;
     this.hud.hidden = true;
+    this.controlsPanel.hidden = true;
     this.overlay.hidden = true;
   }
 
@@ -274,6 +281,7 @@ export class BrainRunner {
 
   handleKeyDown(event) {
     if (this.shell.hidden) return;
+    this.setControlKeyActive(event.code, true);
     if (event.code === "Escape") {
       event.preventDefault();
       if (this.state === "playing") this.pause();
@@ -293,6 +301,19 @@ export class BrainRunner {
 
   handleKeyUp(event) {
     this.keys.delete(event.code);
+    this.setControlKeyActive(event.code, false);
+  }
+
+  setControlKeyActive(code, active) {
+    if (!this.controlsPanel) return;
+    this.controlsPanel.querySelectorAll("[data-key]").forEach((key) => {
+      if (key.dataset.key === code) key.classList.toggle("is-active", active);
+    });
+  }
+
+  clearControlHighlights() {
+    if (!this.controlsPanel) return;
+    this.controlsPanel.querySelectorAll("[data-key].is-active").forEach((key) => key.classList.remove("is-active"));
   }
 
   pause() {
@@ -331,6 +352,7 @@ export class BrainRunner {
     this.runElapsed = 0;
     this.committedRunTime = 0;
     this.runStartTime = performance.now();
+    this.slideDustTimer = 0;
     this.finalScore = 0;
     this.nextCheckpointX = CHECKPOINT_METERS * 10;
     this.lastCheckpointX = 0;
@@ -341,11 +363,13 @@ export class BrainRunner {
     this.particles = [];
     this.generatedTo = 0;
     this.cameraX = 0;
-    this.player = { x: 150, y: GROUND_Y, vy: 0, width: RUNNER_WIDTH, height: RUNNER_HEIGHT, grounded: true, coyote: 0.12, jumpBuffer: 0, doubleJumpUsed: false, slide: false, invulnerable: 0, hitFlash: 0 };
+    this.player = { x: 150, y: GROUND_Y, vy: 0, width: RUNNER_WIDTH, height: RUNNER_HEIGHT, grounded: true, coyote: 0.12, jumpBuffer: 0, doubleJumpUsed: false, slide: false, slideTarget: false, slideBlend: 0, invulnerable: 0, hitFlash: 0 };
     this.questionTimer = QUESTION_MIN_SECONDS + Math.random() * (QUESTION_MAX_SECONDS - QUESTION_MIN_SECONDS);
     this.generateAhead();
     this.state = "playing";
     this.hud.hidden = false;
+    this.controlsPanel.hidden = false;
+    this.clearControlHighlights();
     this.hideOverlay();
     this.canvas.focus();
     this.startLoop();
@@ -374,13 +398,13 @@ export class BrainRunner {
     this.player.jumpBuffer = Math.max(0, this.player.jumpBuffer - delta);
     this.player.invulnerable = Math.max(0, this.player.invulnerable - delta);
     this.player.hitFlash = Math.max(0, this.player.hitFlash - delta);
-    this.player.slide = this.keys.has("KeyS") || this.keys.has("ArrowDown");
     this.player.vy += GRAVITY * delta;
     this.player.y += this.player.vy * delta;
     this.updatePlatforms(delta);
     this.resolvePlatforms(previousBottom);
-    this.tryJump();
     this.updateObstacles(delta);
+    this.updateSlideState(delta);
+    this.tryJump();
     this.collectCoins();
     this.checkObstacleCollisions();
     this.checkCheckpoint();
@@ -397,6 +421,9 @@ export class BrainRunner {
       this.player.vy = -625;
       this.player.grounded = false;
       this.player.coyote = 0;
+      this.player.slideTarget = false;
+      this.player.slide = false;
+      this.player.slideBlend = Math.min(this.player.slideBlend, 0.22);
       this.player.jumpBuffer = 0;
       this.playTone(440, 0.06);
       return;
@@ -408,6 +435,37 @@ export class BrainRunner {
       this.burst(this.player.x, this.player.y - 10, "#fff2a5", 7);
       this.playTone(560, 0.07);
     }
+  }
+
+  updateSlideState(delta) {
+    const player = this.player;
+    const slideInput = this.keys.has("KeyS") || this.keys.has("ArrowDown");
+    const wantsSlide = slideInput && player.grounded;
+    const mustStayLow = !wantsSlide && player.slide && !this.canStand();
+    player.slideTarget = wantsSlide || mustStayLow;
+    const transitionTime = player.slideTarget ? 0.075 : 0.11;
+    player.slideBlend = clamp(player.slideBlend + (player.slideTarget ? delta : -delta) / transitionTime, 0, 1);
+    player.slide = player.slideTarget || (player.slideBlend > 0.02 && player.grounded);
+
+    if (player.slide && player.grounded) {
+      this.slideDustTimer -= delta;
+      if (this.slideDustTimer <= 0) {
+        this.particles.push({ x: player.x - 19, y: player.y - 3, vx: -22 - Math.random() * 28, vy: -12 - Math.random() * 18, life: 0.32 + Math.random() * 0.18, color: "#fff0c0", size: 2 + Math.random() * 2, behind: true });
+        this.particles.push({ x: player.x - 10, y: player.y - 2, vx: -10 - Math.random() * 24, vy: -8 - Math.random() * 15, life: 0.25 + Math.random() * 0.16, color: "#d9f4d0", size: 1.5 + Math.random() * 2, behind: true });
+        this.slideDustTimer = 0.085;
+      }
+    } else {
+      this.slideDustTimer = 0;
+    }
+  }
+
+  canStand() {
+    const player = this.player;
+    const playerBox = { x: player.x - player.width / 2, y: player.y - RUNNER_HEIGHT, width: player.width, height: RUNNER_HEIGHT };
+    return !this.obstacles.some((obstacle) => {
+      const box = this.getObstacleBox(obstacle);
+      return playerBox.x < box.x + box.width && playerBox.x + playerBox.width > box.x && playerBox.y < box.y + box.height && playerBox.y + playerBox.height > box.y;
+    });
   }
 
   updatePlatforms(delta) {
@@ -545,7 +603,7 @@ export class BrainRunner {
     if (type === "spike") { obstacle.y = GROUND_Y - 23; obstacle.width = 38; obstacle.height = 23; }
     if (type === "crate") { obstacle.y = GROUND_Y - 42; obstacle.width = 42; obstacle.height = 42; }
     if (type === "boulder") { obstacle.y = GROUND_Y - 32; obstacle.width = 42; obstacle.height = 42; }
-    if (type === "barrier") { obstacle.y = GROUND_Y - 31; obstacle.width = 55; obstacle.height = 28; }
+    if (type === "barrier") { obstacle.y = GROUND_Y - 72; obstacle.width = 55; obstacle.height = 24; }
     if (type === "swing") { obstacle.x += 28; obstacle.y = GROUND_Y - 145; obstacle.width = 23; obstacle.height = 23; obstacle.armed = true; }
     if (type === "falling-rock") { obstacle.x += 35; obstacle.y = 190; obstacle.width = 28; obstacle.height = 28; obstacle.armed = false; }
     this.obstacles.push(obstacle);
@@ -736,6 +794,7 @@ export class BrainRunner {
 
   showPanel(name) {
     this.overlay.hidden = false;
+    this.controlsPanel.hidden = this.shell.hidden || name === "menu";
     [this.menuPanel, this.questionPanel, this.pausePanel, this.deathPanel].forEach((panel) => { panel.hidden = true; });
     const panel = { menu: this.menuPanel, question: this.questionPanel, pause: this.pausePanel, dead: this.deathPanel }[name];
     if (panel) panel.hidden = false;
@@ -746,6 +805,7 @@ export class BrainRunner {
   hideOverlay() {
     this.overlay.hidden = true;
     this.hud.hidden = false;
+    this.controlsPanel.hidden = this.shell.hidden || this.state === "menu";
   }
 
   draw() {
@@ -763,9 +823,22 @@ export class BrainRunner {
     this.checkpoints.filter((checkpoint) => checkpoint.x > this.cameraX - 80 && checkpoint.x < this.cameraX + WIDTH + 100).forEach((checkpoint) => this.drawCheckpoint(checkpoint, biome));
     this.coins.filter((coin) => coin.x > this.cameraX - 80 && coin.x < this.cameraX + WIDTH + 100).forEach((coin) => this.drawCoin(coin));
     this.obstacles.filter((obstacle) => obstacle.x > this.cameraX - 120 && obstacle.x < this.cameraX + WIDTH + 150).forEach((obstacle) => this.drawObstacle(obstacle, biome));
+    this.drawParticles(true);
     if (this.player) this.drawPlayer(biome);
-    this.particles.forEach((particle) => { ctx.globalAlpha = clamp(particle.life * 2, 0, 1); ctx.fillStyle = particle.color; ctx.beginPath(); ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; });
+    this.drawParticles(false);
     ctx.restore();
+  }
+
+  drawParticles(behind) {
+    const ctx = this.ctx;
+    this.particles.filter((particle) => Boolean(particle.behind) === behind).forEach((particle) => {
+      ctx.globalAlpha = clamp(particle.life * 2, 0, 1);
+      ctx.fillStyle = particle.color;
+      ctx.beginPath();
+      ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
   }
 
   drawBackground(biome) {
@@ -879,30 +952,142 @@ export class BrainRunner {
     }
   }
 
-  drawPlayer(biome) {
+  drawPlayer() {
     const ctx = this.ctx;
-    const height = this.player.slide ? RUNNER_SLIDE_HEIGHT : RUNNER_HEIGHT;
-    const top = this.player.y - height;
+    const player = this.player;
+    const slideBlend = clamp(player.slideBlend ?? (player.slide ? 1 : 0), 0, 1);
+    const top = player.y - RUNNER_HEIGHT;
+    ctx.save();
+    ctx.globalAlpha = player.hitFlash > 0 ? 0.6 : 1;
+    ctx.fillStyle = "rgba(25,48,82,0.18)";
+    ctx.beginPath();
+    ctx.ellipse(player.x, player.y + 4, lerp(25, 31, slideBlend), 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (slideBlend < 1) {
+      ctx.save();
+      ctx.globalAlpha = 1 - slideBlend;
+      this.drawStandingPlayerPose(top);
+      ctx.restore();
+    }
+    if (slideBlend > 0) {
+      ctx.save();
+      ctx.globalAlpha = slideBlend;
+      this.drawSlidingPlayerPose();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  drawStandingPlayerPose(top) {
+    const ctx = this.ctx;
     const running = this.player.grounded && !this.player.slide;
     const phase = this.animationTime * 13;
     const legSwing = running ? Math.sin(phase) * 0.55 : 0;
     const armSwing = running ? Math.sin(phase + Math.PI) * 0.45 : 0;
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(this.player.x - 7, top + 39);
+    ctx.lineTo(this.player.x - 9 + Math.sin(legSwing) * 9, this.player.y);
+    ctx.moveTo(this.player.x + 7, top + 39);
+    ctx.lineTo(this.player.x + 9 - Math.sin(legSwing) * 9, this.player.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(this.player.x - 13, top + 24);
+    ctx.lineTo(this.player.x - 22 + Math.sin(armSwing) * 7, top + 37);
+    ctx.moveTo(this.player.x + 13, top + 24);
+    ctx.lineTo(this.player.x + 22 - Math.sin(armSwing) * 7, top + 37);
+    ctx.stroke();
+    ctx.fillStyle = "#3e78d4";
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 4;
+    this.roundRect(ctx, this.player.x - 18, top + 21, 36, 29, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffb36d";
+    ctx.beginPath();
+    ctx.arc(this.player.x, top + 13, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#69405a";
+    ctx.beginPath();
+    ctx.arc(this.player.x, top + 7, 18, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1c3154";
+    ctx.beginPath();
+    ctx.arc(this.player.x - 6, top + 14, 2.5, 0, Math.PI * 2);
+    ctx.arc(this.player.x + 6, top + 14, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawSlidingPlayerPose() {
+    const ctx = this.ctx;
+    const x = this.player.x;
+    const y = this.player.y;
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    // Legs stay full-sized and bend forward; the pose changes limb positions instead of distorting the body.
+    ctx.beginPath();
+    ctx.moveTo(x - 3, y - 15);
+    ctx.lineTo(x + 8, y - 7);
+    ctx.lineTo(x + 26, y - 3);
+    ctx.moveTo(x + 7, y - 14);
+    ctx.lineTo(x + 19, y - 8);
+    ctx.lineTo(x + 39, y - 1);
+    ctx.stroke();
+    ctx.strokeStyle = "#e8edff";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(x + 20, y - 3);
+    ctx.lineTo(x + 29, y - 2);
+    ctx.moveTo(x + 33, y - 1);
+    ctx.lineTo(x + 42, y);
+    ctx.stroke();
+    // Arms counterbalance the backward lean while the body stays upright as a separate pose.
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(x - 11, y - 22);
+    ctx.lineTo(x - 25, y - 13);
+    ctx.moveTo(x + 11, y - 21);
+    ctx.lineTo(x + 26, y - 29);
+    ctx.stroke();
+    ctx.fillStyle = "#ffb36d";
+    ctx.beginPath();
+    ctx.arc(x - 25, y - 13, 4, 0, Math.PI * 2);
+    ctx.arc(x + 26, y - 29, 4, 0, Math.PI * 2);
+    ctx.fill();
     ctx.save();
-    ctx.globalAlpha = this.player.hitFlash > 0 ? 0.6 : 1;
-    ctx.fillStyle = "rgba(25,48,82,0.18)"; ctx.beginPath(); ctx.ellipse(this.player.x, this.player.y + 4, 25, 6, 0, 0, Math.PI * 2); ctx.fill();
-    if (this.player.slide) {
-      ctx.translate(this.player.x, top + 22); ctx.rotate(-0.08); ctx.fillStyle = "#ff985e"; ctx.strokeStyle = "#55365c"; ctx.lineWidth = 4; this.roundRect(ctx, -28, -17, 56, 29, 13); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#3e78d4"; this.roundRect(ctx, -16, -12, 27, 18, 8); ctx.fill();
-    } else {
-      ctx.strokeStyle = "#55365c"; ctx.lineWidth = 7; ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(this.player.x - 7, top + 39); ctx.lineTo(this.player.x - 9 + Math.sin(legSwing) * 9, this.player.y); ctx.moveTo(this.player.x + 7, top + 39); ctx.lineTo(this.player.x + 9 - Math.sin(legSwing) * 9, this.player.y); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(this.player.x - 13, top + 24); ctx.lineTo(this.player.x - 22 + Math.sin(armSwing) * 7, top + 37); ctx.moveTo(this.player.x + 13, top + 24); ctx.lineTo(this.player.x + 22 - Math.sin(armSwing) * 7, top + 37); ctx.stroke();
-      ctx.fillStyle = "#3e78d4"; ctx.strokeStyle = "#55365c"; ctx.lineWidth = 4; this.roundRect(ctx, this.player.x - 18, top + 21, 36, 29, 11); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#ffb36d"; ctx.beginPath(); ctx.arc(this.player.x, top + 13, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#69405a"; ctx.beginPath(); ctx.arc(this.player.x, top + 7, 18, Math.PI, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#1c3154"; ctx.beginPath(); ctx.arc(this.player.x - 6, top + 14, 2.5, 0, Math.PI * 2); ctx.arc(this.player.x + 6, top + 14, 2.5, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    ctx.translate(x + 1, y - 16);
+    ctx.rotate(-0.12);
+    ctx.fillStyle = "#3e78d4";
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 4;
+    this.roundRect(ctx, -17, -15, 34, 29, 10);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
+    const headX = x - 7;
+    const headY = y - 32;
+    ctx.fillStyle = "#ffb36d";
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#69405a";
+    ctx.beginPath();
+    ctx.arc(headX, headY - 6, 18, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1c3154";
+    ctx.beginPath();
+    ctx.arc(headX - 6, headY + 1, 2.5, 0, Math.PI * 2);
+    ctx.arc(headX + 6, headY + 1, 2.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   roundRect(ctx, x, y, width, height, radius) {
