@@ -443,6 +443,6 @@ const brainRunner = new BrainRunner({
   menuMessage: document.querySelector("#brain-runner-menu-message"),
 });
 
-document.querySelector("[data-launch-brain-runner]")?.addEventListener("click", () => brainRunner.open());
+document.querySelector("[data-launch-brain-runner]")?.addEventListener("click", () => brainRunner.launch());
 updateProgressUI();
 renderLibrary();

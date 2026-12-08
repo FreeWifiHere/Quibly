@@ -227,6 +227,23 @@ export class BrainRunner {
     this.shell.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  launch() {
+    if (!this.shell.hidden && this.state === "playing") return;
+    try {
+      this.open();
+      this.startRun();
+    } catch (error) {
+      console.error("Brain Runner failed to launch", error);
+      this.state = "menu";
+      this.keys.clear();
+      this.cancelLoop();
+      this.shell.hidden = false;
+      this.hud.hidden = true;
+      this.showPanel("menu");
+      this.menuMessage.textContent = "Brain Runner could not start. Please choose a study set and try again.";
+    }
+  }
+
   close() {
     this.persistRunTime();
     this.keys.clear();
