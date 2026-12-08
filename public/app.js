@@ -1,5 +1,6 @@
 import { getProgress, getSampleSets, getStudySets, recordCorrectAnswer, recordGamePlayed, saveStudySet } from "./storage.js";
 import { DungeonQuest } from "./dungeon-quest.js";
+import { BrainRunner } from "./brain-runner.js";
 
 const form = document.querySelector("#builder-form");
 const notesInput = document.querySelector("#notes");
@@ -399,5 +400,49 @@ const dungeonQuest = new DungeonQuest({
 });
 
 document.querySelector("[data-launch-dungeon]")?.addEventListener("click", () => dungeonQuest.open());
+
+const brainRunner = new BrainRunner({
+  shell: document.querySelector("#brain-runner-section"),
+  stage: document.querySelector("#brain-runner-stage"),
+  canvas: document.querySelector("#brain-runner-canvas"),
+  overlay: document.querySelector("#brain-runner-overlay"),
+  hud: document.querySelector("#brain-runner-hud"),
+  menuPanel: document.querySelector("#brain-runner-menu-panel"),
+  questionPanel: document.querySelector("#brain-runner-question-panel"),
+  pausePanel: document.querySelector("#brain-runner-pause-panel"),
+  deathPanel: document.querySelector("#brain-runner-death-panel"),
+  studySetSelect: document.querySelector("#brain-runner-study-set"),
+  startButton: document.querySelector("#brain-runner-start-button"),
+  resumeButton: document.querySelector("#brain-runner-resume-button"),
+  pauseButton: document.querySelector("#brain-runner-pause-button"),
+  menuButton: document.querySelector("#brain-runner-menu-button"),
+  quitButton: document.querySelector("#brain-runner-quit-button"),
+  continueButton: document.querySelector("#brain-runner-continue-button"),
+  restartButton: document.querySelector("#brain-runner-restart-button"),
+  sfxVolume: document.querySelector("#brain-runner-sfx-volume"),
+  musicVolume: document.querySelector("#brain-runner-music-volume"),
+  questionText: document.querySelector("#brain-runner-question-text"),
+  questionOptions: document.querySelector("#brain-runner-question-options"),
+  questionFeedback: document.querySelector("#brain-runner-question-feedback"),
+  questionCountdown: document.querySelector("#brain-runner-question-countdown"),
+  deathTitle: document.querySelector("#brain-runner-death-title"),
+  deathCopy: document.querySelector("#brain-runner-death-copy"),
+  deathStats: document.querySelector("#brain-runner-death-stats"),
+  toastStack: document.querySelector("#brain-runner-toast-stack"),
+  hudScore: document.querySelector("#runner-hud-score"),
+  hudHighScore: document.querySelector("#runner-hud-high-score"),
+  hudDistance: document.querySelector("#runner-hud-distance"),
+  hudBiome: document.querySelector("#runner-hud-biome"),
+  hudCoins: document.querySelector("#runner-hud-coins"),
+  hudStreak: document.querySelector("#runner-hud-streak"),
+  menuHighScore: document.querySelector("#runner-menu-high-score"),
+  menuDistance: document.querySelector("#runner-menu-distance"),
+  menuAccuracy: document.querySelector("#runner-menu-accuracy"),
+  menuRuns: document.querySelector("#runner-menu-runs"),
+  menuStudySet: document.querySelector("#brain-runner-menu-study"),
+  menuMessage: document.querySelector("#brain-runner-menu-message"),
+});
+
+document.querySelector("[data-launch-brain-runner]")?.addEventListener("click", () => brainRunner.open());
 updateProgressUI();
 renderLibrary();

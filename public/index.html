@@ -89,7 +89,7 @@
               <div class="mode-card-top"><span class="mode-label">SPEED RUN</span><span class="difficulty">★ ☆ ☆</span></div>
               <div class="mode-illustration"><div class="runner-cloud cloud-small-one"></div><div class="runner-cloud cloud-small-two"></div><div class="runner-track"></div><div class="runner-character"><b></b><i></i></div><div class="runner-flag">▸</div></div>
               <div class="mode-card-copy"><h3>Brain Runner</h3><p>Hit checkpoints, grab power-ups, and keep your streak alive.</p></div>
-              <button class="mode-button" type="button" data-game-style="Quick quiz">Play this mode <span>→</span></button>
+              <button class="mode-button" type="button" data-launch-brain-runner>Play this mode <span>→</span></button>
             </article>
             <article class="mode-card mode-monsters">
               <div class="mode-card-top"><span class="mode-label">COLLECT</span><span class="difficulty">★ ★ ☆</span></div>
@@ -231,6 +231,42 @@
             </div>
           </div>
           <div class="dungeon-help-row"><span><b>Tip:</b> Clear each room, then use the blue exit. Chests and shrines reward brave explorers.</span><span id="dungeon-tutorial-tip">Move with WASD or the arrow keys.</span></div>
+        </section>
+
+        <section class="brain-runner-shell" id="brain-runner-section" hidden aria-labelledby="brain-runner-title">
+          <div class="brain-runner-heading">
+            <div><span class="section-kicker">QUIBLY ARCADE / ENDLESS RUN</span><h2 id="brain-runner-title">Brain Runner</h2><p>Run farther, learn smarter, and keep your study streak alive.</p></div>
+            <button class="brain-runner-back" id="brain-runner-menu-button" type="button">← Return to Quizzly</button>
+          </div>
+          <div class="brain-runner-stage" id="brain-runner-stage">
+            <canvas id="brain-runner-canvas" width="960" height="540" aria-label="Brain Runner game board" tabindex="0"></canvas>
+            <div class="brain-runner-hud" id="brain-runner-hud" hidden>
+              <div class="runner-hud-card"><small>SCORE</small><strong id="runner-hud-score">0</strong><span>BEST <b id="runner-hud-high-score">0</b></span></div>
+              <div class="runner-hud-center"><strong id="runner-hud-distance">0m</strong><span id="runner-hud-biome">Grassland</span></div>
+              <div class="runner-hud-right"><span>● <b id="runner-hud-coins">0</b></span><span>STREAK <b id="runner-hud-streak">0</b></span><button id="brain-runner-pause-button" type="button">Pause</button></div>
+            </div>
+            <div class="brain-runner-overlay" id="brain-runner-overlay">
+              <div class="brain-runner-panel brain-runner-menu-panel" id="brain-runner-menu-panel">
+                <span class="runner-emblem">⚡</span><span class="section-kicker">ENDLESS LEARNING RUN</span><h3>Run your brain wild.</h3><p>Jump, slide, collect coins, and pause for a study question every few seconds. Your best distance is saved in this browser.</p>
+                <label class="runner-select-label" for="brain-runner-study-set">Choose a study set</label><select id="brain-runner-study-set"></select><p class="runner-menu-study" id="brain-runner-menu-study">Choose a study set</p>
+                <div class="runner-menu-stats"><span><small>HIGH SCORE</small><strong id="runner-menu-high-score">0</strong></span><span><small>FARTHEST</small><strong id="runner-menu-distance">0m</strong></span><span><small>ACCURACY</small><strong id="runner-menu-accuracy">0%</strong></span><span><small>RUNS</small><strong id="runner-menu-runs">0</strong></span></div>
+                <button class="primary-button runner-start-button" id="brain-runner-start-button" type="button"><span>Start running</span><span class="button-arrow">▶</span></button><p class="runner-menu-message" id="brain-runner-menu-message" role="status"></p>
+                <div class="runner-controls-copy"><span><b>SPACE / W</b> jump · double jump in air</span><span><b>S / ↓</b> slide · <b>ESC</b> pause</span></div>
+                <details class="runner-settings"><summary>Settings</summary><label>Sound effects <input id="brain-runner-sfx-volume" type="range" min="0" max="1" step="0.05" /></label><label>Music <input id="brain-runner-music-volume" type="range" min="0" max="1" step="0.05" /></label></details>
+              </div>
+              <div class="brain-runner-panel brain-runner-question-panel" id="brain-runner-question-panel" hidden>
+                <span class="section-kicker">STUDY BREAK</span><h3>Keep your streak alive.</h3><p class="runner-question-text" id="brain-runner-question-text"></p><div class="runner-question-options" id="brain-runner-question-options"></div><p class="runner-question-feedback" id="brain-runner-question-feedback" aria-live="polite"></p><strong class="runner-question-countdown" id="brain-runner-question-countdown">Gameplay paused</strong>
+              </div>
+              <div class="brain-runner-panel brain-runner-pause-panel" id="brain-runner-pause-panel" hidden>
+                <span class="runner-emblem">Ⅱ</span><span class="section-kicker">RUN PAUSED</span><h3>Catch your breath.</h3><p>The course is frozen until you are ready.</p><button class="primary-button runner-start-button" id="brain-runner-resume-button" type="button"><span>Resume run</span><span>▶</span></button><button class="text-button" id="brain-runner-quit-button" type="button">Quit to Brain Runner menu</button>
+              </div>
+              <div class="brain-runner-panel brain-runner-death-panel" id="brain-runner-death-panel" hidden>
+                <span class="runner-emblem runner-emblem-hot">✦</span><span class="section-kicker">RUN COMPLETE</span><h3 id="brain-runner-death-title">Run complete</h3><p id="brain-runner-death-copy"></p><div class="runner-death-stats" id="brain-runner-death-stats"></div><div class="runner-death-actions"><button class="primary-button runner-start-button" id="brain-runner-continue-button" type="button"><span>Continue from checkpoint</span><span>▶</span></button><button class="secondary-button" id="brain-runner-restart-button" type="button">Restart run</button></div>
+              </div>
+            </div>
+            <div class="brain-runner-toast-stack" id="brain-runner-toast-stack" aria-live="polite"></div>
+          </div>
+          <div class="brain-runner-help"><span><b>Tip:</b> Look ahead. Low barriers are made for sliding; gaps are built for double jumps.</span><span>Every question gives you a new chance to boost your score.</span></div>
         </section>
       </main>
 
