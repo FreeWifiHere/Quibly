@@ -12,6 +12,44 @@ const CHECKPOINT_METERS = 500;
 const QUESTION_MIN_SECONDS = 20;
 const QUESTION_MAX_SECONDS = 30;
 
+const JUMP_POSES = {
+  running: {
+    head: [0, -43], body: [0, -35, 36, 29, 0],
+    arms: [[-13, -32, -22, -19], [13, -32, 22, -19]],
+    legs: [[-7, -17, -9, -8, -9, 0], [7, -17, 9, -8, 9, 0]],
+  },
+  preparation: {
+    head: [0, -41], body: [0, -33, 36, 29, -0.02],
+    arms: [[-13, -30, -21, -17], [13, -30, 21, -17]],
+    legs: [[-7, -8, -12, -1, -9, 0], [7, -8, 12, -1, 9, 0]],
+  },
+  takeoff: {
+    head: [0, -45], body: [0, -37, 36, 29, -0.06],
+    arms: [[-13, -32, -19, -44], [13, -32, 19, -44]],
+    legs: [[-7, -10, -14, -3, -6, 0], [7, -10, 14, -3, 6, 0]],
+  },
+  midair: {
+    head: [0, -47], body: [0, -39, 36, 29, -0.04],
+    arms: [[-13, -34, -21, -47], [13, -34, 21, -47]],
+    legs: [[-7, -11, -17, -4, -8, 0], [7, -11, 17, -4, 26, -1]],
+  },
+  "double-jump": {
+    head: [0, -48], body: [0, -40, 36, 29, -0.1],
+    arms: [[-13, -35, -21, -52], [13, -35, 22, -52]],
+    legs: [[-7, -11, -19, -18, -27, -8], [7, -11, 17, -5, 29, -1]],
+  },
+  falling: {
+    head: [0, -45], body: [0, -37, 36, 29, 0],
+    arms: [[-13, -32, -22, -24], [13, -32, 22, -24]],
+    legs: [[-7, -9, -8, -1, -8, 0], [7, -9, 8, -1, 8, 0]],
+  },
+  landing: {
+    head: [0, -40], body: [0, -32, 36, 29, 0.02],
+    arms: [[-13, -28, -23, -19], [13, -28, 23, -19]],
+    legs: [[-7, -7, -14, -1, -11, 0], [7, -7, 14, -1, 11, 0]],
+  },
+};
+
 const BIOMES = [
   { name: "Grassland", from: 0, sky: ["#73cfff", "#e9fbff"], ground: "#62c978", groundDark: "#36965c", accent: "#ffe16d" },
   { name: "Desert", from: 500, sky: ["#ffc16b", "#fff0b6"], ground: "#e7b45b", groundDark: "#b97835", accent: "#fff1a1" },
@@ -363,7 +401,7 @@ export class BrainRunner {
     this.particles = [];
     this.generatedTo = 0;
     this.cameraX = 0;
-    this.player = { x: 150, y: GROUND_Y, vy: 0, width: RUNNER_WIDTH, height: RUNNER_HEIGHT, grounded: true, coyote: 0.12, jumpBuffer: 0, doubleJumpUsed: false, slide: false, slideTarget: false, slideBlend: 0, invulnerable: 0, hitFlash: 0 };
+    this.player = { x: 150, y: GROUND_Y, vy: 0, width: RUNNER_WIDTH, height: RUNNER_HEIGHT, grounded: true, coyote: 0.12, jumpBuffer: 0, doubleJumpUsed: false, slide: false, slideTarget: false, slideBlend: 0, jumpPose: "running", previousJumpPose: "running", jumpPoseTime: 0, jumpTransition: 1, jumpNumber: 0, landingTimer: 0, invulnerable: 0, hitFlash: 0 };
     this.questionTimer = QUESTION_MIN_SECONDS + Math.random() * (QUESTION_MAX_SECONDS - QUESTION_MIN_SECONDS);
     this.generateAhead();
     this.state = "playing";
@@ -393,6 +431,7 @@ export class BrainRunner {
     const distance = this.getDistance();
     const difficulty = this.getDifficulty(distance);
     const speed = Math.min(370, 245 + difficulty * 31 + Math.floor(distance / 500) * 7);
+    const wasAirborne = !this.player.grounded;
     const previousBottom = this.player.y;
     this.player.x += speed * delta;
     this.player.jumpBuffer = Math.max(0, this.player.jumpBuffer - delta);
@@ -405,6 +444,8 @@ export class BrainRunner {
     this.updateObstacles(delta);
     this.updateSlideState(delta);
     this.tryJump();
+    if (wasAirborne && this.player.grounded && !this.player.jumpBuffer) this.startLandingAnimation();
+    this.updateJumpAnimation(delta);
     this.collectCoins();
     this.checkObstacleCollisions();
     this.checkCheckpoint();
@@ -424,6 +465,10 @@ export class BrainRunner {
       this.player.slideTarget = false;
       this.player.slide = false;
       this.player.slideBlend = Math.min(this.player.slideBlend, 0.22);
+      this.player.jumpNumber = 1;
+      this.player.landingTimer = 0;
+      this.player.jumpPoseTime = 0;
+      this.setJumpPose("preparation");
       this.player.jumpBuffer = 0;
       this.playTone(440, 0.06);
       return;
@@ -431,10 +476,52 @@ export class BrainRunner {
     if (!this.player.doubleJumpUsed) {
       this.player.vy = -555;
       this.player.doubleJumpUsed = true;
+      this.player.jumpNumber = 2;
+      this.player.landingTimer = 0;
+      this.player.jumpPoseTime = 0;
+      this.setJumpPose("double-jump");
       this.player.jumpBuffer = 0;
-      this.burst(this.player.x, this.player.y - 10, "#fff2a5", 7);
+      this.burst(this.player.x, this.player.y + 2, "#ffffff", 8);
       this.playTone(560, 0.07);
     }
+  }
+
+  setJumpPose(pose) {
+    const player = this.player;
+    if (player.jumpPose === pose) return;
+    player.previousJumpPose = player.jumpPose || pose;
+    player.jumpPose = pose;
+    player.jumpTransition = 0;
+  }
+
+  startLandingAnimation() {
+    this.player.landingTimer = 0.14;
+    this.player.jumpNumber = 0;
+    this.player.jumpPoseTime = 0;
+    this.setJumpPose("landing");
+  }
+
+  updateJumpAnimation(delta) {
+    const player = this.player;
+    player.jumpPoseTime += delta;
+    player.jumpTransition = clamp(player.jumpTransition + delta / 0.07, 0, 1);
+    if (player.landingTimer > 0) {
+      player.landingTimer = Math.max(0, player.landingTimer - delta);
+      if (player.landingTimer === 0) this.setJumpPose(player.slide ? "sliding" : "running");
+      return;
+    }
+    if (!player.grounded) {
+      const firstJumpPreparation = player.jumpNumber === 1 && player.jumpPoseTime < 0.06;
+      const firstJumpTakeoff = player.jumpNumber === 1 && player.vy < 0 && player.jumpPoseTime < 0.18;
+      const doubleJumpKick = player.jumpNumber === 2 && player.jumpPoseTime < 0.14;
+      if (firstJumpPreparation) this.setJumpPose("preparation");
+      else if (doubleJumpKick) this.setJumpPose("double-jump");
+      else if (firstJumpTakeoff) this.setJumpPose("takeoff");
+      else if (player.vy < 0) this.setJumpPose("midair");
+      else this.setJumpPose("falling");
+      return;
+    }
+    this.setJumpPose(player.slide ? "sliding" : "running");
   }
 
   updateSlideState(delta) {
@@ -955,27 +1042,128 @@ export class BrainRunner {
   drawPlayer() {
     const ctx = this.ctx;
     const player = this.player;
+    const pose = player.jumpPose || "running";
     const slideBlend = clamp(player.slideBlend ?? (player.slide ? 1 : 0), 0, 1);
     const top = player.y - RUNNER_HEIGHT;
     ctx.save();
     ctx.globalAlpha = player.hitFlash > 0 ? 0.6 : 1;
     ctx.fillStyle = "rgba(25,48,82,0.18)";
     ctx.beginPath();
-    ctx.ellipse(player.x, player.y + 4, lerp(25, 31, slideBlend), 6, 0, 0, Math.PI * 2);
+    const shadowWidth = pose === "sliding" ? lerp(25, 31, slideBlend) : player.grounded ? 25 : 20;
+    ctx.ellipse(player.x, player.y + 4, shadowWidth, 6, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (slideBlend < 1) {
+    if (pose === "sliding") {
+      if (slideBlend < 1) {
+        ctx.save();
+        ctx.globalAlpha = 1 - slideBlend;
+        this.drawStandingPlayerPose(top);
+        ctx.restore();
+      }
+      if (slideBlend > 0) {
+        ctx.save();
+        ctx.globalAlpha = slideBlend;
+        this.drawSlidingPlayerPose();
+        ctx.restore();
+      }
+    } else if (pose !== "running" || (player.previousJumpPose !== "running" && player.jumpTransition < 1)) {
       ctx.save();
-      ctx.globalAlpha = 1 - slideBlend;
+      this.drawJumpingPlayerPose(pose);
+      ctx.restore();
+    } else {
+      ctx.save();
       this.drawStandingPlayerPose(top);
       ctx.restore();
     }
-    if (slideBlend > 0) {
-      ctx.save();
-      ctx.globalAlpha = slideBlend;
-      this.drawSlidingPlayerPose();
-      ctx.restore();
-    }
     ctx.restore();
+  }
+
+  mixJumpPose(from, to, amount) {
+    const mixArray = (first, second) => first.map((value, index) => lerp(value, second[index], amount));
+    return {
+      head: mixArray(from.head, to.head),
+      body: mixArray(from.body, to.body),
+      arms: to.arms.map((arm, index) => mixArray(from.arms[index], arm)),
+      legs: to.legs.map((leg, index) => mixArray(from.legs[index], leg)),
+    };
+  }
+
+  drawJumpingPlayerPose(poseName) {
+    const ctx = this.ctx;
+    const player = this.player;
+    const target = JUMP_POSES[poseName] || JUMP_POSES.midair;
+    const source = JUMP_POSES[player.previousJumpPose] || target;
+    const transition = clamp(player.jumpTransition, 0, 1);
+    const amount = 1 - ((1 - transition) ** 3);
+    const pose = this.mixJumpPose(source, target, amount);
+    const x = player.x;
+    const y = player.y;
+
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    pose.legs.forEach((leg) => {
+      ctx.beginPath();
+      ctx.moveTo(x + leg[0], y + leg[1]);
+      ctx.lineTo(x + leg[2], y + leg[3]);
+      ctx.lineTo(x + leg[4], y + leg[5]);
+      ctx.stroke();
+    });
+    ctx.strokeStyle = "#e8edff";
+    ctx.lineWidth = 5;
+    pose.legs.forEach((leg) => {
+      ctx.beginPath();
+      ctx.moveTo(x + leg[4] - 4, y + leg[5]);
+      ctx.lineTo(x + leg[4] + 5, y + leg[5]);
+      ctx.stroke();
+    });
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 6;
+    pose.arms.forEach((arm) => {
+      ctx.beginPath();
+      ctx.moveTo(x + arm[0], y + arm[1]);
+      ctx.lineTo(x + arm[2], y + arm[3]);
+      ctx.stroke();
+      ctx.fillStyle = "#ffb36d";
+      ctx.beginPath();
+      ctx.arc(x + arm[2], y + arm[3], 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.save();
+    ctx.translate(x + pose.body[0], y + pose.body[1] + pose.body[3] / 2);
+    ctx.rotate(pose.body[4]);
+    ctx.fillStyle = "#3e78d4";
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 4;
+    this.roundRect(ctx, -pose.body[2] / 2, -pose.body[3] / 2, pose.body[2], pose.body[3], 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    const headX = x + pose.head[0];
+    const headY = y + pose.head[1];
+    ctx.fillStyle = "#ffb36d";
+    ctx.strokeStyle = "#55365c";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#69405a";
+    ctx.beginPath();
+    ctx.arc(headX, headY - 6, 18, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1c3154";
+    ctx.beginPath();
+    ctx.arc(headX - 6, headY + 1, 2.5, 0, Math.PI * 2);
+    ctx.arc(headX + 6, headY + 1, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (poseName === "double-jump") {
+      ctx.strokeStyle = "rgba(255,255,255,0.72)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y + 3, 17, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+    }
   }
 
   drawStandingPlayerPose(top) {
