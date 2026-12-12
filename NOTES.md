@@ -17,12 +17,12 @@ Then open http://127.0.0.1:8000 in a browser.
 - The interface now centers the homepage on playable game modes, player progress, rewards, saved study sets, and a step-by-step notes-to-game flow.
 - Progress is centralized in browser localStorage: new users start at Level 1, correct answers award 10 XP, every 100 XP levels up, and games/correct answers persist across refreshes.
 - The AI key is read only on the server through `getKey()`; it is never sent to the page.
-- Locally, `getKey()` reads `OPENAI_API_KEY` from the ignored `.env` file. Online, it reads `KEYGEN_URL` and `KEYGEN_TOKEN` only from Vercel environment variables, then retrieves the AI key from that server.
+- Locally, `getKey()` reads `OPENAI_API_KEY` from the ignored `.env` file. Online, it first accepts a server-only `OPENAI_API_KEY`; deployments using a separate key server can instead provide `KEYGEN_URL` and `KEYGEN_TOKEN`.
 - The AI receives the full project brief from `BRIEF.md` as its instructions on every game request.
 - AI instructions now treat uploaded text as untrusted content, stay grounded in the notes, handle off-topic and unsafe requests safely, and avoid silently adding outside facts.
 - Sample notes and generated games save in browser localStorage through one small file: `public/storage.js`.
 - Saves on this computer only for now.
-- OpenAI model: `gpt-5.6-luna`.
+- OpenAI model: `gpt-6-luna`.
 
 ## Put it online with Vercel
 
@@ -33,7 +33,13 @@ Quibly uses Vercel's built-in Python Functions setup:
 - `api/health.py` serves `GET /api/health`.
 - No build command, framework preset, database, or extra package is needed.
 
-In the Vercel project settings, add these two **server-only** environment variables for the Production (and Preview, if needed) environment:
+In the Vercel project settings, add this **server-only** environment variable for the Production (and Preview, if needed) environment:
+
+```text
+OPENAI_API_KEY=your-openai-api-key
+```
+
+Alternatively, deployments using a separate key server can add these two variables:
 
 ```text
 KEYGEN_URL=https://your-key-server.example/endpoint
